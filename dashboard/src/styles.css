@@ -1,0 +1,199 @@
+:root {
+  --page: #f0f4f5;
+  --panel: #ffffff;
+  --ink: #073b4c;
+  --muted: #4d6b75;
+  --link: #0b7a5c;
+  --sea-green: #06d6a0;
+  --marigold: #ffc145;
+  --coral: #f78c6b;
+  --cerulean: #118ab2;
+  --raspberry: #ef476f;
+  --midnight: #073b4c;
+  color-scheme: light dark;
+  font-family: "Instrument Sans", system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--page);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #04232e;
+    --panel: #000000;
+    --ink: #cdd8db;
+    --muted: #8fa6ad;
+    --link: #5ee8c2;
+  }
+}
+
+body {
+  margin: 0;
+}
+
+header {
+  display: flex;
+  align-items: baseline;
+  gap: 1rem;
+  padding: 1rem 2rem;
+}
+
+header h1 {
+  margin: 0;
+  font-size: 1.5rem;
+}
+
+.tagline {
+  margin: 0;
+  font-family: "Instrument Serif", serif;
+  font-size: 1.25rem;
+  color: var(--muted);
+}
+
+nav {
+  margin-left: auto;
+  display: flex;
+  gap: 1.5rem;
+}
+
+a {
+  color: var(--link);
+  font-weight: 600;
+}
+
+main {
+  padding: 0 2rem 2rem;
+}
+
+.panel {
+  background: var(--panel);
+  border-radius: 12px;
+  padding: 1.25rem 1.5rem;
+  margin-bottom: 1rem;
+}
+
+.panel h2,
+.panel h3 {
+  margin-top: 0;
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: 3fr 2fr;
+  gap: 1rem;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th,
+td {
+  text-align: left;
+  padding: 0.5rem 0.75rem 0.5rem 0;
+  vertical-align: top;
+}
+
+th {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+tbody tr:nth-child(odd) {
+  background: color-mix(in srgb, var(--page) 60%, transparent);
+}
+
+.num,
+.mono {
+  font-family: "JetBrains Mono", monospace;
+}
+
+.num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.note {
+  color: var(--muted);
+}
+
+.badge {
+  display: inline-block;
+  padding: 0.15rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--midnight);
+}
+
+.badge.waiting {
+  background: var(--cerulean);
+  color: #ffffff;
+}
+
+.badge.in_progress {
+  background: var(--marigold);
+}
+
+.badge.awaiting_sign_off {
+  background: var(--coral);
+}
+
+.badge.decided {
+  background: var(--sea-green);
+}
+
+.verdict {
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+button {
+  font: inherit;
+  font-weight: 600;
+  padding: 0.4rem 1rem;
+  border: none;
+  border-radius: 8px;
+  background: var(--sea-green);
+  color: var(--midnight);
+  cursor: pointer;
+}
+
+select {
+  font: inherit;
+  padding: 0.3rem;
+}
+
+.steps {
+  padding-left: 1.5rem;
+}
+
+.steps li {
+  margin-bottom: 0.4rem;
+}
+
+.steps .kind {
+  display: inline-block;
+  min-width: 7rem;
+  color: var(--muted);
+}
+
+.steps details {
+  display: inline-block;
+}
+
+pre {
+  white-space: pre-wrap;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.85rem;
+}
+
+.instructions {
+  font-family: inherit;
+  font-size: 1rem;
+}
+
+td .mono {
+  white-space: nowrap;
+}
