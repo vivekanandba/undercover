@@ -187,17 +187,17 @@ Move the work on one claim into `agent/claim.py` as `work_claim`. It uses a fres
 
 Build `agent/queue.py` with `work_queue(cap)`. The queue agent gets `list_claims`, `write_todos` and `work_claim`, plus the cap, the guard for missed claims, the summary and `finish_run`. Add `--cap` to the command line.
 
-- [ ] A pytest test checks that the queue agent's tools are exactly `list_claims`, `write_todos` and `work_claim`, and that its system prompt is the `queue` text
-- [ ] Stub test, to-do list: the stub writes a list of three items, works each claim, ticks them off and replies with a summary. `get_current_run` shows the three items `done` and the summary, and `finished_at` is set
-- [ ] Stub test, cap: on a run capped at 5 with more waiting claims, the stub's sixth `work_claim` is refused with "This run is capped at 5 claims". Five claims are decided and the rest stay `waiting`
-- [ ] Stub test, a failed claim does not stop the run: one claim agent raises, and the run goes on to decide the other claims
-- [ ] Stub test, tried again: a claim fails once and is decided on its second `work_claim`, and the run's started set counts it once
-- [ ] Stub test, failed twice: the claim ends `left_for_handler`, the stub marks its to-do item `left_for_handler`, and the run finishes
-- [ ] Stub test, missed claims: the stub replies with a summary while a claim within the cap is still waiting. The guard's message names that claim, the stub works it, and the run finishes with nothing missed
-- [ ] Stub test: if the queue agent raises, the run is finished with "The run stopped: ..." and no claim is left `in_progress`
-- [ ] `uv run -m agent --help` lists `--cap` and the optional claim id
-- [ ] Live: on a fresh database with `npm run dev` running, `uv run -m agent --cap 5` prints five claim lines and a summary. Afterwards 5 claims are decided or waiting for sign-off, 20 are `waiting`, none is `in_progress`, and `get_current_run` shows five items, all `done` or `left_for_handler`
-- [ ] `npm run check` passes
+- [x] A pytest test checks that the queue agent's tools are exactly `list_claims`, `write_todos` and `work_claim`, and that its system prompt is the `queue` text
+- [x] Stub test, to-do list: the stub writes a list of three items, works each claim, ticks them off and replies with a summary. `get_current_run` shows the three items `done` and the summary, and `finished_at` is set
+- [x] Stub test, cap: on a run capped at 5 with more waiting claims, the stub's sixth `work_claim` is refused with "This run is capped at 5 claims". Five claims are decided and the rest stay `waiting`
+- [x] Stub test, a failed claim does not stop the run: one claim agent raises, and the run goes on to decide the other claims
+- [x] Stub test, tried again: a claim fails once and is decided on its second `work_claim`, and the run's started set counts it once
+- [x] Stub test, failed twice: the claim ends `left_for_handler`, the stub marks its to-do item `left_for_handler`, and the run finishes
+- [x] Stub test, missed claims: the stub replies with a summary while a claim within the cap is still waiting. The guard's message names that claim, the stub works it, and the run finishes with nothing missed
+- [x] Stub test: if the queue agent raises, the run is finished with "The run stopped: ..." and no claim is left `in_progress`
+- [x] `uv run -m agent --help` lists `--cap` and the optional claim id
+- [x] Live: on a fresh database with `npm run dev` running, `uv run -m agent --cap 5` prints five claim lines and a summary. Afterwards 5 claims are decided or waiting for sign-off, 20 are `waiting`, none is `in_progress`, and `get_current_run` shows five items, all `done` or `left_for_handler`
+- [x] `npm run check` passes
 
 ## Phase 5: Dashboard: the run, what the agent read, and the instructions
 
