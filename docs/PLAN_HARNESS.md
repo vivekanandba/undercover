@@ -171,17 +171,17 @@ Seed the wording and the manual into `sections`, and drop `settings.policy_wordi
 
 Move the work on one claim into `agent/claim.py` as `work_claim`. It uses a fresh agent per claim, the look-up tools, `read` steps, the one-line report, release on failure, retry and limit middleware, and the new default model. `uv run -m agent CLM-1001` uses it.
 
-- [ ] A pytest test checks that the claim agent's tools are exactly the eight above, each named after a backend operation
-- [ ] A stub model test checks that the system prompt is the `claim` text from `get_instructions`, and that it doesn't contain the policy wording
-- [ ] Stub model test: the stub reads the claim, policy and history, calls `search_documents` and `read_section` (manual section 9), approves 420.00 and pays. `work_claim` returns `CLM-1001  approve  $420.00`. The claim is decided and paid, and its steps include a `read` step `Claims manual, section 9: Repeat claims`
-- [ ] Stub model test: an approval of 1,350.00 returns a line ending `(waiting for sign-off)`
-- [ ] Stub model test: a stub that raises a provider error makes `work_claim` return `... failed: ..., back in the queue`. The claim is `waiting` with `attempts` 1. A second failure returns `..., left for a handler`
-- [ ] Stub model test: a stub that replies without recording a decision counts as a failure and releases the claim
-- [ ] Stub model test: `ModelRetryMiddleware` retries a model call that fails once, and the claim is decided on that attempt with `attempts` 0
-- [ ] Two claims worked one after the other: the second agent's first prompt holds only the system prompt and its own claim id, nothing from the first
-- [ ] `model()` uses `deepseek/deepseek-v4.1-flash` with low reasoning effort when `MODEL_NAME` is unset, and the named model otherwise
-- [ ] Live: on a fresh database with `npm run dev` running, `uv run -m agent CLM-1001` prints one line, and `curl -s localhost:8000/api/claims/CLM-1001/steps` shows at least one `read_section` call and its `read` step
-- [ ] `npm run check` passes
+- [x] A pytest test checks that the claim agent's tools are exactly the eight above, each named after a backend operation
+- [x] A stub model test checks that the system prompt is the `claim` text from `get_instructions`, and that it doesn't contain the policy wording
+- [x] Stub model test: the stub reads the claim, policy and history, calls `search_documents` and `read_section` (manual section 9), approves 420.00 and pays. `work_claim` returns `CLM-1001  approve  $420.00`. The claim is decided and paid, and its steps include a `read` step `Claims manual, section 9: Repeat claims`
+- [x] Stub model test: an approval of 1,350.00 returns a line ending `(waiting for sign-off)`
+- [x] Stub model test: a stub that raises a provider error makes `work_claim` return `... failed: ..., back in the queue`. The claim is `waiting` with `attempts` 1. A second failure returns `..., left for a handler`
+- [x] Stub model test: a stub that replies without recording a decision counts as a failure and releases the claim
+- [x] Stub model test: `ModelRetryMiddleware` retries a model call that fails once, and the claim is decided on that attempt with `attempts` 0
+- [x] Two claims worked one after the other: the second agent's first prompt holds only the system prompt and its own claim id, nothing from the first
+- [x] `model()` uses `deepseek/deepseek-v4.1-flash` with low reasoning effort when `MODEL_NAME` is unset, and the named model otherwise
+- [x] Live: on a fresh database with `npm run dev` running, `uv run -m agent CLM-1001` prints one line, and `curl -s localhost:8000/api/claims/CLM-1001/steps` shows at least one `read_section` call and its `read` step
+- [x] `npm run check` passes
 
 ## Phase 4: The queue agent
 
