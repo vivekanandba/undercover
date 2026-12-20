@@ -7,7 +7,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-from backend.models import Status
+from backend.models import DocumentName, Status
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
@@ -75,6 +75,12 @@ CREATE TABLE runs (
     finished_at TEXT,
     summary TEXT
 );
+CREATE TABLE run_claims (
+    run_id INTEGER NOT NULL REFERENCES runs,
+    claim_id TEXT NOT NULL REFERENCES claims,
+    started_at TEXT NOT NULL,
+    PRIMARY KEY (run_id, claim_id)
+);
 CREATE TABLE todos (
     run_id INTEGER NOT NULL REFERENCES runs,
     position INTEGER NOT NULL,
@@ -114,7 +120,7 @@ def load(name: str) -> Any:
     return json.loads((DATA / name).read_text(encoding="utf-8"))
 
 
-DOCUMENTS = ["policy_wording", "claims_manual"]
+DOCUMENTS = [document.value for document in DocumentName]
 
 
 def sections(text: str) -> list[tuple[int, str, str]]:

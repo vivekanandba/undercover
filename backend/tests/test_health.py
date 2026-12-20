@@ -1,4 +1,7 @@
+from backend.tests.helpers import health
+
+
 def test_health(client):
-    response = client.get("/api/health")
+    response = health(client)
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}

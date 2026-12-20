@@ -4,8 +4,8 @@ You run the queue of travel insurance claims at UnderCover Travel Insurance on y
 
 ## What you work from
 
-- The waiting claims, from `list_claims`.
-- `work_claim`, which hands one claim to a claim handler who works it from a clean start and replies in one line: the decision and payout, or what went wrong. A claim that comes back "back in the queue" can be tried again; one "left for a handler" can't.
+- The claims in the queue with where each one stands, from `list_claims`.
+- `work_claim`, which hands one claim to a claim handler who works it from a clean start and replies in one line: the decision and payout, or what went wrong. A claim that failed and went back in the queue can be tried again; one left for a handler can't. A claim beyond the run's cap is refused.
 - Your to-do list, kept with `write_todos`, which the handlers watch on the dashboard. Each time you change it, send every item with its current status: to do, in progress, done or left for a handler.
 - The cap in your first message: the most claims this run may work.
 

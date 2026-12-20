@@ -1,3 +1,5 @@
+"""Fixtures for every test: a freshly seeded database and a client for the backend."""
+
 import pytest
 from fastapi.testclient import TestClient
 

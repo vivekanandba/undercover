@@ -39,6 +39,7 @@ The checks show that the code works, but not that it is fit to merge. Every code
 - It checks every standard, in particular: one way to call each service, with each URL written once; modules that keep to their own job and don't borrow each other's helpers; the framework's own way of doing things over hand-rolled code; functions that do one job; and agent instructions written as goals.
 - Fix everything it would block the PR for before you commit. If you disagree with a finding, say so in your report instead of skipping it quietly.
 - When a review finds a kind of problem that a test could catch, add the test, so it can't come back unnoticed. The structure tests for calls to the backend are the example.
+- The review reads the tests, the e2e tests and the docs as well as the code, and checks that each guarantee in the brief holds where it is enforced, not only that the code is tidy. Fixing a review means fixing each kind of problem it names, wherever it appears, not only the examples it gives.
 
 ## Rules
 

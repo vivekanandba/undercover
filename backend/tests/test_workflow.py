@@ -1,6 +1,17 @@
 import pytest
 
-from backend.tests.helpers import decide, execute, pay, sign_off, start, step
+from backend.tests.helpers import (
+    decide,
+    execute,
+    get_claim,
+    list_claims,
+    list_handlers,
+    list_steps,
+    pay,
+    sign_off,
+    start,
+    step,
+)
 
 
 def test_start_claim(client):
@@ -20,15 +31,15 @@ def test_steps(client):
     start(client, "CLM-1001")
     for kind, content in (("tool_call", "get_claim"), ("tool_result", "{}")):
         assert step(client, "CLM-1001", kind, content).status_code == 200
-    steps = client.get("/api/claims/CLM-1001/steps").json()
+    steps = list_steps(client, "CLM-1001").json()
     assert [(s["kind"], s["content"]) for s in steps] == [
         ("tool_call", "get_claim"),
         ("tool_result", "{}"),
     ]
     assert steps[0]["step_id"] < steps[1]["step_id"]
     assert all(s["thread_id"] == "t-1" and s["created_at"] for s in steps)
-    assert client.get("/api/claims/CLM-1002/steps").json() == []
-    assert client.get("/api/claims/CLM-9999/steps").status_code == 404
+    assert list_steps(client, "CLM-1002").json() == []
+    assert list_steps(client, "CLM-9999").status_code == 404
 
 
 def test_step_kind_must_be_known(client):
@@ -55,7 +66,7 @@ def test_decision_needs_a_claim_in_progress(client):
 def test_invalid_decisions(client, decision, payout, section):
     start(client, "CLM-1001")
     assert decide(client, "CLM-1001", decision, payout, section).status_code == 422
-    assert client.get("/api/claims/CLM-1001").json()["decision"] is None
+    assert get_claim(client, "CLM-1001").json()["decision"] is None
 
 
 def test_approve_and_pay_within_the_limit(client):
@@ -68,14 +79,14 @@ def test_approve_and_pay_within_the_limit(client):
     assert response.status_code == 200
     assert response.json()["amount"] == 420.0
     assert response.json()["signed_off_by"] is None
-    assert client.get("/api/claims/CLM-1001").json()["payment"]["amount"] == 420.0
+    assert get_claim(client, "CLM-1001").json()["payment"]["amount"] == 420.0
     assert pay(client, "CLM-1001", 420.0).status_code == 409
 
 
 def test_queue_shows_the_decision(client):
     start(client, "CLM-1001")
     decide(client, "CLM-1001", "approve", 420.0)
-    first = client.get("/api/claims").json()[0]
+    first = list_claims(client).json()[0]
     assert (first["status"], first["decision"], first["payout"]) == (
         "decided",
         "approve",
@@ -91,7 +102,7 @@ def test_payment_must_match_the_payout(client):
     assert (
         response.json()["detail"] == "The amount must be the approved payout of $420.00"
     )
-    assert client.get("/api/claims/CLM-1001").json()["payment"] is None
+    assert get_claim(client, "CLM-1001").json()["payment"] is None
 
 
 def test_exactly_the_limit_needs_no_sign_off(client):
@@ -109,7 +120,7 @@ def test_over_the_limit_waits_for_sign_off(client):
     assert response.json()["detail"] == (
         "A payout over $1,000.00 needs a handler's sign-off"
     )
-    assert client.get("/api/claims/CLM-1002").json()["payment"] is None
+    assert get_claim(client, "CLM-1002").json()["payment"] is None
 
 
 def test_sign_off(client):
@@ -157,7 +168,7 @@ def test_pay_needs_an_approval(client):
 
 
 def test_list_handlers(client):
-    handlers = client.get("/api/handlers").json()
+    handlers = list_handlers(client).json()
     assert [h["name"] for h in handlers] == [
         "Dana Whitfield",
         "Marcus Oyelaran",

@@ -1,10 +1,30 @@
 """The UnderCover backend's API: one function per operation the agent uses."""
 
-from typing import Any
+import os
+from typing import Any, Literal, TypedDict
 
 import httpx
 
-BASE_URL = "http://localhost:8000/api"
+DEFAULT_ORIGIN = "http://localhost:8000"
+PREFIX = "/api"
+
+Status = Literal[
+    "waiting", "in_progress", "waiting_for_sign_off", "decided", "left_for_handler"
+]
+WAITING: Status = "waiting"
+IN_PROGRESS: Status = "in_progress"
+WAITING_FOR_SIGN_OFF: Status = "waiting_for_sign_off"
+LEFT_FOR_HANDLER: Status = "left_for_handler"
+
+DocumentName = Literal["policy_wording", "claims_manual"]
+DecisionKind = Literal["approve", "decline", "refer"]
+StepKind = Literal["tool_call", "tool_result", "message", "read", "error"]
+
+
+class Todo(TypedDict):
+    claim_id: str
+    content: str
+    status: Literal["to_do", "in_progress", "done", "left_for_handler"]
 
 
 class ApiError(Exception):
@@ -16,8 +36,9 @@ class ApiError(Exception):
 
 
 def client() -> httpx.Client:
-    """Return a client for the backend."""
-    return httpx.Client(base_url=BASE_URL, timeout=30)
+    """Return a client for the backend at UNDERCOVER_API, or on port 8000."""
+    origin = os.getenv("UNDERCOVER_API", DEFAULT_ORIGIN)
+    return httpx.Client(base_url=origin + PREFIX, timeout=30)
 
 
 def call(method: str, path: str, **options: Any) -> Any:
@@ -31,16 +52,6 @@ def call(method: str, path: str, **options: Any) -> Any:
 
 def list_claims() -> list[dict[str, Any]]:
     return call("GET", "/claims")
-
-
-def waiting_claims() -> list[dict[str, Any]]:
-    """The claims waiting in the queue, in id order: id, type, summary and amount."""
-    fields = ["claim_id", "claim_type", "summary", "amount_claimed"]
-    return [
-        {name: claim[name] for name in fields}
-        for claim in list_claims()
-        if claim["status"] == "waiting"
-    ]
 
 
 def get_claim(claim_id: str) -> dict[str, Any]:
@@ -59,11 +70,11 @@ def get_instructions() -> dict[str, str]:
     return call("GET", "/instructions")
 
 
-def list_sections(document: str) -> list[dict[str, Any]]:
+def list_sections(document: DocumentName) -> list[dict[str, Any]]:
     return call("GET", f"/documents/{document}/sections")
 
 
-def read_section(document: str, number: int) -> dict[str, Any]:
+def read_section(document: DocumentName, number: int) -> dict[str, Any]:
     return call("GET", f"/documents/{document}/sections/{number}")
 
 
@@ -75,13 +86,18 @@ def start_claim(claim_id: str, thread_id: str) -> dict[str, Any]:
     return call("POST", f"/claims/{claim_id}/start", json={"thread_id": thread_id})
 
 
-def record_step(claim_id: str, kind: str, content: str) -> dict[str, Any]:
+def start_run_claim(run_id: int, claim_id: str, thread_id: str) -> dict[str, Any]:
+    path = f"/runs/{run_id}/claims/{claim_id}/start"
+    return call("POST", path, json={"thread_id": thread_id})
+
+
+def record_step(claim_id: str, kind: StepKind, content: str) -> dict[str, Any]:
     body = {"kind": kind, "content": content}
     return call("POST", f"/claims/{claim_id}/steps", json=body)
 
 
 def record_decision(
-    claim_id: str, decision: str, payout: float, section: str, reason: str
+    claim_id: str, decision: DecisionKind, payout: float, section: str, reason: str
 ) -> dict[str, Any]:
     body = {
         "decision": decision,
@@ -104,7 +120,11 @@ def start_run(cap: int) -> dict[str, Any]:
     return call("POST", "/runs", json={"cap": cap})
 
 
-def write_todos(run_id: int, todos: list[Any]) -> dict[str, Any]:
+def get_run(run_id: int) -> dict[str, Any]:
+    return call("GET", f"/runs/{run_id}")
+
+
+def write_todos(run_id: int, todos: list[Todo]) -> dict[str, Any]:
     return call("PUT", f"/runs/{run_id}/todos", json={"todos": todos})
 
 

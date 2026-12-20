@@ -3,6 +3,9 @@
 import argparse
 import sys
 
+from dotenv import load_dotenv
+
+from agent.api import ApiError
 from agent.harness import work_claim, work_queue
 
 
@@ -17,10 +20,14 @@ def main(args: list[str]) -> None:
     if options.cap is not None and options.cap < 1:
         parser.error("--cap must be at least 1")
     if options.claim_id:
-        print(work_claim(options.claim_id))
+        try:
+            print(work_claim(options.claim_id))
+        except ApiError as error:  # the backend wouldn't start the claim
+            print(f"{options.claim_id}  not started: {error}")
     else:
         print(work_queue(options.cap))
 
 
 if __name__ == "__main__":
+    load_dotenv(override=True)
     main(sys.argv[1:])

@@ -5,7 +5,13 @@ from agent import __main__ as cli
 from agent import harness
 from agent.tests.stubs import DOWN, StubModel, call, decide
 from agent.tools import QUEUE_TOOLS
-from backend.tests.helpers import execute
+from backend.tests.helpers import (
+    execute,
+    get_claim,
+    get_current_run,
+    get_instructions,
+    list_claims,
+)
 
 
 @pytest.fixture
@@ -40,19 +46,19 @@ def summary(text="Summary: all decided."):
 
 
 def current_run(client):
-    return client.get("/api/runs/current").json()
+    return get_current_run(client).json()
 
 
 def statuses(client):
-    return {c["claim_id"]: c["status"] for c in client.get("/api/claims").json()}
+    return {c["claim_id"]: c["status"] for c in list_claims(client).json()}
 
 
 def test_queue_tools_and_instructions(client):
     assert [t.name for t in QUEUE_TOOLS] == ["list_claims", "write_todos", "work_claim"]
-    stub = StubModel(replies=[summary()])
-    harness.work_queue(1, stub)
+    stub = StubModel(replies=[summary(), summary(), summary()])
+    assert harness.work_queue(1, stub) == "Summary: all decided."
     system, request = stub.prompts[0]
-    assert system.content == client.get("/api/instructions").json()["queue"]
+    assert system.content == get_instructions(client).json()["queue"]
     assert request.text == "Please work the queue. This run may work at most 1 claims."
 
 
@@ -92,7 +98,11 @@ def test_the_cap_on_a_run(client):
         ]
     )
     harness.work_queue(5, stub)
-    assert stub.prompts[-1][-1].text == "Refused: this run is capped at 5 claims"
+    run_id = current_run(client)["run_id"]
+    assert stub.prompts[-1][-1].text == (
+        f"Refused with status 409: Run {run_id} can work 5 claims and has started"
+        f" {', '.join(ids[:5])}"
+    )
     shown = list(statuses(client).values())
     assert (shown.count("decided"), shown.count("waiting")) == (5, 20)
 
@@ -100,7 +110,9 @@ def test_the_cap_on_a_run(client):
 def test_a_claim_that_is_not_waiting_is_refused(client, three_waiting):
     stub = StubModel(replies=[call("work_claim", claim_id="CLM-1010"), summary()])
     harness.work_queue(1, stub)
-    assert stub.prompts[1][-1].text == "Refused: CLM-1010 is not waiting in the queue"
+    assert stub.prompts[1][-1].text == (
+        "Refused with status 409: Claim CLM-1010 is not waiting"
+    )
 
 
 def test_a_failed_claim_does_not_stop_the_run_and_is_tried_again(client, three_waiting):
@@ -118,7 +130,7 @@ def test_a_failed_claim_does_not_stop_the_run_and_is_tried_again(client, three_w
         "CLM-1001  failed: The provider is down, back in the queue"
     )
     assert set(statuses(client).values()) == {"decided"}
-    assert client.get("/api/claims/CLM-1001").json()["attempts"] == 1
+    assert get_claim(client, "CLM-1001").json()["attempts"] == 1
 
 
 def test_a_claim_that_fails_twice_is_left_for_a_handler(client, three_waiting):
@@ -157,6 +169,25 @@ def test_the_check_for_missed_claims(client, three_waiting):
     assert set(statuses(client).values()) == {"decided"}
 
 
+def test_the_check_names_a_failed_claim_when_the_cap_is_used(client, three_waiting):
+    stub = StubModel(
+        replies=[
+            *work("CLM-1001", *DOWN),
+            *refer("CLM-1002"),
+            *refer("CLM-1003"),
+            summary("Done, I think."),
+            *refer("CLM-1001"),
+            summary("Now everything is done."),
+        ]
+    )
+    assert harness.work_queue(3, stub) == "Now everything is done."
+    nudge = [m for m in stub.prompts[-1] if isinstance(m, HumanMessage)][-1]
+    assert nudge.text.startswith(
+        "These claims are still waiting and within the cap: CLM-1001."
+    )
+    assert set(statuses(client).values()) == {"decided"}
+
+
 def test_the_check_stops_after_two_nudges(client, three_waiting):
     stub = StubModel(replies=[summary("No."), summary("No."), summary("Still no.")])
     assert harness.work_queue(3, stub) == "Still no."
@@ -166,8 +197,10 @@ def test_the_check_stops_after_two_nudges(client, three_waiting):
 def test_a_failing_queue_agent_still_finishes_the_run(client, three_waiting):
     stub = StubModel(replies=[*refer("CLM-1001"), *DOWN])
     assert harness.work_queue(3, stub) == "The run stopped: The provider is down"
-    assert current_run(client)["summary"] == "The run stopped: The provider is down"
-    assert "in_progress" not in statuses(client).values()
+    run = current_run(client)
+    assert run["summary"] == "The run stopped: The provider is down"
+    assert run["finished_at"] is not None
+    assert statuses(client)["CLM-1001"] == "decided"
 
 
 def test_command_line(monkeypatch, capsys):

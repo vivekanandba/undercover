@@ -2,10 +2,11 @@ from fastapi.testclient import TestClient
 
 from backend import seed
 from backend.main import app
+from backend.tests.helpers import get_claim, get_claim_history, get_policy, list_claims
 
 
 def test_list_claims(client):
-    claims = client.get("/api/claims").json()
+    claims = list_claims(client).json()
     assert len(claims) == 25
     assert [claim["claim_id"] for claim in claims] == sorted(
         claim["claim_id"] for claim in claims
@@ -26,7 +27,7 @@ def test_list_claims(client):
 
 
 def test_get_claim(client):
-    claim = client.get("/api/claims/CLM-1001").json()
+    claim = get_claim(client, "CLM-1001").json()
     assert claim["customer_name"] == "Maya Patel"
     assert claim["story"].startswith("My flight home from Rome")
     assert len(claim["items"]) == 3
@@ -37,7 +38,7 @@ def test_get_claim(client):
 
 
 def test_get_policy(client):
-    policy = client.get("/api/policies/POL-2001").json()
+    policy = get_policy(client, "POL-2001").json()
     assert policy["plan"] == "premium"
     assert policy["add_ons"] == []
     assert policy["trip"]["destination"] == "Rome, Italy"
@@ -45,7 +46,7 @@ def test_get_policy(client):
 
 
 def test_get_claim_history_leaves_out_personal_details(client):
-    response = client.get("/api/customers/CUS-3001/claims")
+    response = get_claim_history(client, "CUS-3001")
     history = response.json()
     assert [claim["claim_id"] for claim in history] == ["CLM-0412"]
     for field in ("email", "phone", "address", "date_of_birth"):
@@ -53,12 +54,11 @@ def test_get_claim_history_leaves_out_personal_details(client):
 
 
 def test_unknown_ids(client):
-    for path in (
-        "/api/claims/CLM-9999",
-        "/api/policies/POL-9999",
-        "/api/customers/CUS-9999/claims",
+    for response in (
+        get_claim(client, "CLM-9999"),
+        get_policy(client, "POL-9999"),
+        get_claim_history(client, "CUS-9999"),
     ):
-        response = client.get(path)
         assert response.status_code == 404
         assert "9999 not found" in response.json()["detail"]
 
@@ -74,4 +74,4 @@ def test_seed_command(capsys):
 def test_startup_seeds_a_missing_database(database):
     database.unlink()
     with TestClient(app) as client:
-        assert len(client.get("/api/claims").json()) == 25
+        assert len(list_claims(client).json()) == 25

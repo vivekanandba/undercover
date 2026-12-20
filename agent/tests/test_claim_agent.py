@@ -3,13 +3,14 @@ from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
 from langchain_core.utils.function_calling import convert_to_openai_tool
 
 from agent import __main__ as cli
-from agent import harness
+from agent import api, harness
 from agent.tests.stubs import DOWN, StubModel, call, decide, pay
 from agent.tools import CLAIM_TOOLS
+from backend.tests.helpers import get_claim, get_instructions, list_steps
 
 
 def steps(client, claim_id):
-    return client.get(f"/api/claims/{claim_id}/steps").json()
+    return list_steps(client, claim_id).json()
 
 
 def test_claim_tools_are_named_after_backend_operations(client):
@@ -48,7 +49,7 @@ def test_the_system_prompt_is_the_claim_instructions(client):
     harness.work_claim("CLM-1003", stub)
     system, request = stub.prompts[0]
     assert isinstance(system, SystemMessage)
-    assert system.content == client.get("/api/instructions").json()["claim"]
+    assert system.content == get_instructions(client).json()["claim"]
     assert request.text == "Claim CLM-1003"
 
 
@@ -65,7 +66,7 @@ def test_work_claim_looks_things_up_approves_and_pays(client):
     )
     assert harness.work_claim("CLM-1001", stub) == "CLM-1001  approve  $420.00"
 
-    record = client.get("/api/claims/CLM-1001").json()
+    record = get_claim(client, "CLM-1001").json()
     assert record["status"] == "decided"
     assert record["payment"]["amount"] == 420.0
     assert len(record["thread_id"]) == 36
@@ -107,25 +108,25 @@ def test_payment_over_the_limit_waits_for_sign_off(client):
     refusal = stub.prompts[-1][-1]
     assert refusal.text.startswith("Refused with status 403")
     assert "needs a handler's sign-off" in refusal.text
-    assert client.get("/api/claims/CLM-1002").json()["payment"] is None
+    assert get_claim(client, "CLM-1002").json()["payment"] is None
 
 
 @pytest.mark.parametrize("decision", ["decline", "refer"])
 def test_work_claim_declines_and_refers(client, decision):
     line = harness.work_claim("CLM-1003", StubModel(replies=decide(decision, 0)))
     assert line == f"CLM-1003  {decision}  $0.00"
-    assert client.get("/api/claims/CLM-1003").json()["payment"] is None
+    assert get_claim(client, "CLM-1003").json()["payment"] is None
 
 
 def test_a_failed_claim_goes_back_then_is_left_for_a_handler(client):
     line = harness.work_claim("CLM-1001", StubModel(replies=list(DOWN)))
     assert line == "CLM-1001  failed: The provider is down, back in the queue"
-    record = client.get("/api/claims/CLM-1001").json()
+    record = get_claim(client, "CLM-1001").json()
     assert (record["status"], record["attempts"]) == ("waiting", 1)
 
     line = harness.work_claim("CLM-1001", StubModel(replies=list(DOWN)))
     assert line == "CLM-1001  failed: The provider is down, left for a handler"
-    assert client.get("/api/claims/CLM-1001").json()["status"] == "left_for_handler"
+    assert get_claim(client, "CLM-1001").json()["status"] == "left_for_handler"
 
 
 def test_no_decision_counts_as_a_failure(client):
@@ -137,21 +138,31 @@ def test_no_decision_counts_as_a_failure(client):
 def test_a_model_call_that_fails_once_is_retried(client):
     stub = StubModel(replies=[TimeoutError("timed out"), *decide("refer", 0)])
     assert harness.work_claim("CLM-1003", stub) == "CLM-1003  refer  $0.00"
-    assert client.get("/api/claims/CLM-1003").json()["attempts"] == 0
+    assert get_claim(client, "CLM-1003").json()["attempts"] == 0
 
 
 def test_a_failure_after_the_decision_keeps_the_decision(client):
     stub = StubModel(replies=[*decide("decline", 0)[:2], *DOWN])
     assert harness.work_claim("CLM-1003", stub) == "CLM-1003  decline  $0.00"
-    assert client.get("/api/claims/CLM-1003").json()["attempts"] == 0
+    assert get_claim(client, "CLM-1003").json()["attempts"] == 0
 
 
-def test_claims_that_cannot_be_started(client):
+def test_claims_that_cannot_be_started(client, capsys):
     harness.work_claim("CLM-1003", StubModel(replies=decide("refer", 0)))
-    line = harness.work_claim("CLM-1003", StubModel(replies=[]))
-    assert line == "CLM-1003  failed: 409: Claim CLM-1003 is not waiting"
-    line = harness.work_claim("CLM-9999", StubModel(replies=[]))
-    assert line == "CLM-9999  failed: 404: Claim CLM-9999 not found"
+    with pytest.raises(api.ApiError, match="409: Claim CLM-1003 is not waiting"):
+        harness.work_claim("CLM-1003", StubModel(replies=[]))
+    with pytest.raises(api.ApiError, match="404: Claim CLM-9999 not found"):
+        harness.work_claim("CLM-9999", StubModel(replies=[]))
+    cli.main(["CLM-1003"])
+    assert capsys.readouterr().out == (
+        "CLM-1003  not started: 409: Claim CLM-1003 is not waiting\n"
+    )
+
+
+def test_an_approval_left_unpaid_says_so(client):
+    line = harness.work_claim("CLM-1001", StubModel(replies=decide("approve", 420.0)))
+    assert line == "CLM-1001  approve  $420.00  (approved but not paid)"
+    assert get_claim(client, "CLM-1001").json()["payment"] is None
 
 
 def test_each_claim_starts_from_a_clean_start(client):

@@ -179,7 +179,7 @@ Move the work on one claim into `agent/claim.py` as `work_claim`. It uses a fres
 - [x] Stub model test: a stub that replies without recording a decision counts as a failure and releases the claim
 - [x] Stub model test: `ModelRetryMiddleware` retries a model call that fails once, and the claim is decided on that attempt with `attempts` 0
 - [x] Two claims worked one after the other: the second agent's first prompt holds only the system prompt and its own claim id, nothing from the first
-- [x] `model()` uses `deepseek/deepseek-v4.1-flash` with low reasoning effort when `MODEL_NAME` is unset, and the named model otherwise
+- [x] `model()` uses its default model with low reasoning effort when `MODEL_NAME` is unset, and the named model otherwise. Changed after the build: the default is `gpt-6-luna` on OpenAI, not `deepseek/deepseek-v4.1-flash` on OpenRouter, because the OpenRouter account has no credit
 - [x] Live: on a fresh database with `npm run dev` running, `uv run -m agent CLM-1001` prints one line, and `curl -s localhost:8000/api/claims/CLM-1001/steps` shows at least one `read_section` call and its `read` step
 - [x] `npm run check` passes
 

@@ -4,9 +4,9 @@ import json
 import os
 import uuid
 from collections.abc import Callable
-from typing import Any
+from functools import partial
+from typing import Any, cast
 
-from dotenv import load_dotenv
 from langchain.agents import AgentState, create_agent
 from langchain.agents.middleware import (
     AgentMiddleware,
@@ -24,10 +24,8 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command
 from pydantic import SecretStr
 
-from agent import api
+from agent import api, tools
 from agent.tools import CLAIM_TOOLS, QUEUE_TOOLS, ClaimContext, RunContext
-
-load_dotenv(override=True)
 
 DEFAULT_MODEL = "gpt-6-luna"
 CLAIM_CALL_LIMIT = 30
@@ -35,7 +33,11 @@ QUEUE_CALL_LIMIT = 200
 NUDGES = 2
 NO_DECISION = "The agent finished without recording a decision"
 NO_SUMMARY = "The run finished with no summary."
-DOCUMENT_NAMES = {"policy_wording": "Policy wording", "claims_manual": "Claims manual"}
+WHERE_IT_IS = {
+    api.WAITING: "back in the queue",
+    api.LEFT_FOR_HANDLER: "left for a handler",
+    api.IN_PROGRESS: "being worked by another attempt",
+}
 
 
 def model() -> ChatOpenAI:
@@ -58,16 +60,15 @@ def refusal(error: Exception, _: ToolCallRequest) -> str | None:
     return None
 
 
-class StepRecorder(AgentMiddleware):
-    """Records each step of the claim agent's work on its claim, as it happens."""
+class StepRecorder(AgentMiddleware[AgentState, ClaimContext]):
+    """Records each step of a claim agent's work on its claim, as it happens,
+    including the section a tool gives as its artifact."""
 
-    def __init__(self, claim_id: str) -> None:
-        super().__init__()
-        self.claim_id = claim_id
-
-    def after_model(self, state: AgentState, runtime: Runtime) -> dict[str, Any] | None:
+    def after_model(
+        self, state: AgentState, runtime: Runtime[ClaimContext]
+    ) -> dict[str, Any] | None:
+        claim_id = runtime.context.claim_id
         message = state["messages"][-1]
-        claim_id = self.claim_id
         if message.text:
             api.record_step(claim_id, "message", message.text)
         if isinstance(message, AIMessage):
@@ -85,17 +86,25 @@ class StepRecorder(AgentMiddleware):
     ) -> ToolMessage | Command[Any]:
         result = handler(request)
         if isinstance(result, ToolMessage):
-            content = f"{result.name}: {result.text}"
-            api.record_step(self.claim_id, "tool_result", content)
-            if result.name == "read_section" and result.status == "success":
-                api.record_step(self.claim_id, "read", read(json.loads(result.text)))
+            claim_id = cast(ClaimContext, request.runtime.context).claim_id
+            api.record_step(claim_id, "tool_result", f"{result.name}: {result.text}")
+            if result.artifact:
+                api.record_step(claim_id, "read", result.artifact)
         return result
 
 
-def read(section: dict[str, Any]) -> str:
-    """Name a section the agent read, like "Claims manual, section 9: Repeat claims"."""
-    name = DOCUMENT_NAMES[section["document"]]
-    return f"{name}, section {section['number']}: {section['title']}"
+class ReportPrinter(AgentMiddleware):
+    """Prints each claim's one-line report as the queue agent gets it back."""
+
+    def wrap_tool_call(
+        self,
+        request: ToolCallRequest,
+        handler: Callable[[ToolCallRequest], ToolMessage | Command[Any]],
+    ) -> ToolMessage | Command[Any]:
+        result = handler(request)
+        if isinstance(result, ToolMessage) and result.name == tools.work_claim.name:
+            print(result.text, flush=True)
+        return result
 
 
 def build_agent(
@@ -114,7 +123,7 @@ def build_agent(
         middleware=[
             *extra,
             ModelRetryMiddleware(max_retries=2, on_failure="error"),
-            ModelCallLimitMiddleware(run_limit=call_limit),
+            ModelCallLimitMiddleware(thread_limit=call_limit, exit_behavior="error"),
             ToolErrorMiddleware(on_error=refusal),
         ],
         context_schema=context_schema,
@@ -122,73 +131,91 @@ def build_agent(
     )
 
 
-def outcome(claim: dict[str, Any]) -> str:
-    """One line for a decided claim, like CLM-1001  approve  $420.00."""
-    decision = claim["decision"]
-    line = f"{claim['claim_id']}  {decision['decision']}  ${decision['payout']:,.2f}"
-    if claim["status"] == "waiting_for_sign_off":
-        line += "  (waiting for sign-off)"
+def new_thread() -> str:
+    """A new thread id, so each attempt at a claim starts clean."""
+    return str(uuid.uuid4())
+
+
+def attempt(claim_id: str, thread_id: str, llm: BaseChatModel) -> str | None:
+    """Have a fresh claim agent work a started claim, and say what went wrong."""
+    try:
+        agent = build_agent(
+            llm,
+            CLAIM_TOOLS,
+            api.get_instructions()["claim"],
+            ClaimContext,
+            CLAIM_CALL_LIMIT,
+            StepRecorder(),
+        )
+        agent.invoke(
+            {"messages": [HumanMessage(f"Claim {claim_id}")]},
+            {"configurable": {"thread_id": thread_id}},
+            context=ClaimContext(claim_id),
+        )
+    except Exception as error:  # one failed claim must never stop the queue
+        return str(error) or type(error).__name__
+    return None
+
+
+def report(claim: dict[str, Any], reason: str) -> str:
+    """Say in one line how an attempt ended: its decision, or why it failed."""
+    claim_id, status, decision = claim["claim_id"], claim["status"], claim["decision"]
+    if decision is None:
+        return f"{claim_id}  failed: {reason}, {WHERE_IT_IS[status]}"
+    line = f"{claim_id}  {decision['decision']}  ${decision['payout']:,.2f}"
+    if status == api.WAITING_FOR_SIGN_OFF:
+        return f"{line}  (waiting for sign-off)"
+    if decision["decision"] == "approve" and claim["payment"] is None:
+        return f"{line}  (approved but not paid)"
     return line
 
 
-def decide(claim_id: str, thread_id: str, llm: BaseChatModel) -> None:
-    """Start a claim and have a fresh claim agent work it."""
-    api.start_claim(claim_id, thread_id)
-    instructions = api.get_instructions()["claim"]
-    agent = build_agent(
-        llm,
-        CLAIM_TOOLS,
-        instructions,
-        ClaimContext,
-        CLAIM_CALL_LIMIT,
-        StepRecorder(claim_id),
-    )
-    agent.invoke(
-        {"messages": [HumanMessage(f"Claim {claim_id}")]},
-        {"configurable": {"thread_id": thread_id}},
-        context=ClaimContext(claim_id),
-    )
+def finish_attempt(claim_id: str, thread_id: str, llm: BaseChatModel) -> str:
+    """Work a started claim, release it if it wasn't decided, and report."""
+    reason = attempt(claim_id, thread_id, llm) or NO_DECISION
+    claim = api.get_claim(claim_id)
+    if claim["status"] == api.IN_PROGRESS and claim["thread_id"] == thread_id:
+        claim = api.release_claim(claim_id, reason)
+    return report(claim, reason)
 
 
 def work_claim(claim_id: str, llm: BaseChatModel | None = None) -> str:
-    """Work one claim and report in one line; a failed claim is released, not raised."""
-    thread_id = str(uuid.uuid4())
-    problem = None
-    try:
-        decide(claim_id, thread_id, llm or model())
-    except Exception as error:  # one failed claim must never stop the queue
-        problem = str(error) or type(error).__name__
-    try:
-        claim = api.get_claim(claim_id)
-    except api.ApiError:
-        return f"{claim_id}  failed: {problem}"
-    if claim["thread_id"] != thread_id:
-        return f"{claim_id}  failed: {problem}"
-    if claim["decision"] is not None:
-        return outcome(claim)
-    reason = problem or NO_DECISION
-    where = api.release_claim(claim_id, reason)["status"]
-    left = "left for a handler" if where == "left_for_handler" else "back in the queue"
-    return f"{claim_id}  failed: {reason}, {left}"
+    """Work one claim on its own and report in one line."""
+    thread_id = new_thread()
+    api.start_claim(claim_id, thread_id)
+    return finish_attempt(claim_id, thread_id, llm or model())
 
 
-def missed(run: RunContext) -> list[str]:
-    """Waiting claims the run could still work within its cap."""
-    room = max(run.cap - len(run.started), 0)
-    return [claim["claim_id"] for claim in api.waiting_claims()][:room]
+def work_run_claim(claim_id: str, run_id: int, llm: BaseChatModel) -> str:
+    """Work one claim within a run; the backend refuses a claim beyond its cap."""
+    thread_id = new_thread()
+    api.start_run_claim(run_id, claim_id, thread_id)
+    return finish_attempt(claim_id, thread_id, llm)
 
 
-def drive(llm: BaseChatModel, run: RunContext) -> str:
+def waiting() -> int:
+    """How many claims are waiting in the queue."""
+    return sum(claim["status"] == api.WAITING for claim in api.list_claims())
+
+
+def drive(llm: BaseChatModel, run: RunContext, cap: int) -> str:
     """Run the queue agent until no claim within its cap is missed."""
     instructions = api.get_instructions()["queue"]
-    agent = build_agent(llm, QUEUE_TOOLS, instructions, RunContext, QUEUE_CALL_LIMIT)
-    config: RunnableConfig = {"configurable": {"thread_id": str(uuid.uuid4())}}
-    message = f"Please work the queue. This run may work at most {run.cap} claims."
+    agent = build_agent(
+        llm, QUEUE_TOOLS, instructions, RunContext, QUEUE_CALL_LIMIT, ReportPrinter()
+    )
+    # One tool call at a time: claims are worked one after another, in the order
+    # the agent hands them over, and each line is printed as it comes back.
+    config: RunnableConfig = {
+        "configurable": {"thread_id": new_thread()},
+        "max_concurrency": 1,
+    }
+    message = f"Please work the queue. This run may work at most {cap} claims."
     summary = NO_SUMMARY
     for _ in range(NUDGES + 1):
         state = agent.invoke({"messages": [HumanMessage(message)]}, config, context=run)
         summary = state["messages"][-1].text or summary
-        left = missed(run)
+        left = api.get_run(run.run_id)["can_start"]
         if not left:
             break
         message = (
@@ -201,16 +228,11 @@ def drive(llm: BaseChatModel, run: RunContext) -> str:
 def work_queue(cap: int | None = None, llm: BaseChatModel | None = None) -> str:
     """Run the queue agent on up to cap waiting claims and return its summary."""
     llm = llm or model()
-    cap = cap or max(len(api.waiting_claims()), 1)
+    cap = cap or max(waiting(), 1)
     run_id = api.start_run(cap)["run_id"]
-
-    def work(claim_id: str) -> str:
-        line = work_claim(claim_id, llm)
-        print(line, flush=True)
-        return line
-
+    run = RunContext(run_id, partial(work_run_claim, run_id=run_id, llm=llm))
     try:
-        summary = drive(llm, RunContext(run_id, cap, work))
+        summary = drive(llm, run, cap)
     except Exception as error:  # the run is always finished, even when it fails
         summary = f"The run stopped: {error}"
     api.finish_run(run_id, summary)

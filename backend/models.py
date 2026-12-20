@@ -20,6 +20,16 @@ class DecisionKind(StrEnum):
     REFER = "refer"
 
 
+class DocumentName(StrEnum):
+    POLICY_WORDING = "policy_wording"
+    CLAIMS_MANUAL = "claims_manual"
+
+    @property
+    def label(self) -> str:
+        """The document's title as people read it, like "Claims manual"."""
+        return self.replace("_", " ").capitalize()
+
+
 class StepKind(StrEnum):
     TOOL_CALL = "tool_call"
     TOOL_RESULT = "tool_result"
@@ -141,12 +151,13 @@ class Instructions(BaseModel):
 
 
 class SectionSummary(BaseModel):
-    document: str
+    document: DocumentName
     number: int
     title: str
 
 
 class Section(SectionSummary):
+    document_title: str
     text: str
 
 
@@ -205,6 +216,10 @@ class Run(BaseModel):
     started_at: str
     finished_at: str | None
     summary: str | None
+    claims: list[str] = Field(description="The claims this run has started, in order")
+    can_start: list[str] = Field(
+        description="The waiting claims the run can still start within its cap"
+    )
     todos: list[Todo]
 
 
@@ -214,6 +229,14 @@ class RunRequest(BaseModel):
 
 class TodosRequest(BaseModel):
     todos: list[Todo]
+
+    @model_validator(mode="after")
+    def one_item_per_claim(self) -> Self:
+        """A to-do list has one item for each claim."""
+        claim_ids = [todo.claim_id for todo in self.todos]
+        if len(claim_ids) != len(set(claim_ids)):
+            raise ValueError("A to-do list has one item for each claim")
+        return self
 
 
 class FinishRequest(BaseModel):
