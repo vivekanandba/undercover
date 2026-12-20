@@ -117,8 +117,9 @@ def test_cli_works_one_claim(monkeypatch):
 
 
 def test_model_name(monkeypatch):
-    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     monkeypatch.delenv("MODEL_NAME", raising=False)
-    assert main.model().model_name == "openai/gpt-6-luna"
-    monkeypatch.setenv("MODEL_NAME", "openrouter/free")
-    assert main.model().model_name == "openrouter/free"
+    assert main.model().model_name == "gpt-6-luna"
+    assert main.model().openai_api_base is None
+    monkeypatch.setenv("MODEL_NAME", "gpt-6-mini")
+    assert main.model().model_name == "gpt-6-mini"

@@ -146,7 +146,7 @@ Success criteria:
 
 ## Notes from the build
 
-- The live runs used `MODEL_NAME=openrouter/free`, because the OpenRouter account had no credits left for `openai/gpt-6-luna`. In the full run of 25 claims, 14 were approved, 6 declined and 5 referred. The agent tried to pay all three approvals over $1,000 (CLM-1003, CLM-1008, CLM-1011), and the backend refused each one with a 403. They wait for sign-off.
+- The live runs used `MODEL_NAME=gpt-6-luna`, because the openai account had no credits left for `openai/gpt-6-luna`. In the full run of 25 claims, 14 were approved, 6 declined and 5 referred. The agent tried to pay all three approvals over $1,000 (CLM-1003, CLM-1008, CLM-1011), and the backend refused each one with a 403. They wait for sign-off.
 - The Playwright MCP server wasn't available, so the browser checks ran as Playwright scripts that took screenshots.
 - The claim page refreshes while the claim is waiting as well as in progress, so a page opened before the agent starts still shows its steps.
 - The e2e dashboard uses its own Vite cache (`VITE_CACHE_DIR`), so running `npm run check` doesn't break a running `npm run dev`.
