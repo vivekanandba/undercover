@@ -232,3 +232,37 @@ it("shows why a sign-off was refused", async () => {
     "Claim CLM-1002 is not waiting for sign-off",
   );
 });
+
+it("lists what the agent read, and shows a failed attempt", async () => {
+  showClaim({ ...claim, status: "waiting", attempts: 1, thread_id: "t-1" }, [
+    ...steps.slice(0, 1),
+    {
+      step_id: 4,
+      thread_id: "t-1",
+      kind: "read",
+      content: "Claims manual, section 9: Repeat claims",
+      created_at: decidedAt,
+    },
+    {
+      step_id: 5,
+      thread_id: "t-1",
+      kind: "error",
+      content: "Failed: The provider is down. Back in the queue.",
+      created_at: decidedAt,
+    },
+  ]);
+  const reads = await screen.findByRole("region", {
+    name: "What the agent read",
+  });
+  expect(
+    await within(reads).findByText("Claims manual, section 9: Repeat claims"),
+  ).toBeDefined();
+  const failed = screen.getByText(/The provider is down/).closest("li");
+  expect(failed?.className).toContain("step-error");
+  expect(within(failed as HTMLElement).getByText("Failed")).toBeDefined();
+});
+
+it("says when the agent hasn't read anything", async () => {
+  showClaim(claim);
+  expect(await screen.findByText(/^Nothing yet/)).toBeDefined();
+});

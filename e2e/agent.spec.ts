@@ -1,7 +1,9 @@
 import { type APIRequestContext, expect, test } from "@playwright/test";
 
 // These tests stand in for the agent by calling the API through the
-// dashboard's proxy, and watch the claim page update without a reload.
+// dashboard's proxy, and watch the pages update without a reload. They run in
+// order, because starting a run releases any claim left in progress.
+test.describe.configure({ mode: "serial" });
 
 async function send(request: APIRequestContext, path: string, data: object) {
   const response = await request.post(path, { data });
@@ -82,4 +84,51 @@ test("a handler signs off a payout over the limit", async ({
   await expect(
     page.getByText("Paid $1,350.00, signed off by Dana Whitfield"),
   ).toBeVisible();
+});
+
+test("the queue shows the run's to-do list", async ({ page, request }) => {
+  await page.goto("/");
+  const run = page.getByRole("region", { name: "Current run" });
+  const started = await request.post("/api/runs", { data: { cap: 2 } });
+  const { run_id: runId } = (await started.json()) as { run_id: number };
+  const todos = (first: string, second: string) => ({
+    todos: [
+      { claim_id: "CLM-1005", content: "Passport claim", status: first },
+      { claim_id: "CLM-1006", content: "Baggage claim", status: second },
+    ],
+  });
+  await request.put(`/api/runs/${String(runId)}/todos`, {
+    data: todos("in_progress", "to_do"),
+  });
+  const list = run.getByRole("list", { name: "To-do list" });
+  await expect(list.getByText("Passport claim")).toBeVisible();
+  await expect(list.getByText("In progress")).toBeVisible();
+  await expect(list.getByText("To do")).toBeVisible();
+
+  await request.put(`/api/runs/${String(runId)}/todos`, {
+    data: todos("done", "to_do"),
+  });
+  await send(request, `/api/runs/${String(runId)}/finish`, {
+    summary: "One claim done, one left waiting.",
+  });
+  await expect(list.getByText("Done")).toBeVisible();
+  await expect(
+    run.getByText("One claim done, one left waiting."),
+  ).toBeVisible();
+});
+
+test("the queue shows a claim left for a handler", async ({
+  page,
+  request,
+}) => {
+  for (const thread of ["e2e-3", "e2e-4"]) {
+    await send(request, "/api/claims/CLM-1015/start", { thread_id: thread });
+    await send(request, "/api/claims/CLM-1015/release", {
+      reason: "The model timed out",
+    });
+  }
+  await page.goto("/");
+  const row = page.getByRole("row", { name: /CLM-1015/ });
+  await expect(row.getByText("Left for a handler")).toBeVisible();
+  await expect(page.getByLabel("Left for a handler: 1")).toBeVisible();
 });

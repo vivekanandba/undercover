@@ -203,14 +203,14 @@ Build `agent/queue.py` with `work_queue(cap)`. The queue agent gets `list_claims
 
 Add the "Current run" panel with the to-do list, the Left for a handler tile and chip, the "What the agent read" panel, `error` steps, and the two-part instructions page.
 
-- [ ] vitest covers the run panel (no runs yet, running, finished with summary), each to-do status chip, the read panel, `error` steps and the instructions page, against a stubbed `fetch`
-- [ ] e2e, to-do list: the test starts a run and writes a to-do list through the API. Without a reload, the queue page shows the items. When the test ticks one off and finishes the run, the page shows Done and the summary, again without a reload
-- [ ] e2e, left for a handler: the test starts and releases a claim twice through the API. The queue shows Left for a handler on that row and a count of 1 on its tile
-- [ ] Browser, `/instructions`: "Running the queue" and "Working a claim", with no text box, input or edit button
-- [ ] Browser, with `browser_evaluate`: Left for a handler has a Raspberry background, and each to-do status has the color from the design
-- [ ] Browser: screenshots of the run panel in light and dark mode show rounded panels with no outlines
-- [ ] Browser: `browser_console_messages` shows no errors on any page, apart from the 404 for the missing run before the first run, if the page logs it
-- [ ] `npm run check` passes
+- [x] vitest covers the run panel (no runs yet, running, finished with summary), each to-do status chip, the read panel, `error` steps and the instructions page, against a stubbed `fetch`
+- [x] e2e, to-do list: the test starts a run and writes a to-do list through the API. Without a reload, the queue page shows the items. When the test ticks one off and finishes the run, the page shows Done and the summary, again without a reload
+- [x] e2e, left for a handler: the test starts and releases a claim twice through the API. The queue shows Left for a handler on that row and a count of 1 on its tile
+- [x] Browser, `/instructions`: "Running the queue" and "Working a claim", with no text box, input or edit button
+- [x] Browser, with `browser_evaluate`: Left for a handler has a Raspberry background, and each to-do status has the color from the design
+- [x] Browser: screenshots of the run panel in light and dark mode show rounded panels with no outlines
+- [x] Browser: `browser_console_messages` shows no errors on any page, apart from the 404 for the missing run before the first run, if the page logs it
+- [x] `npm run check` passes
 
 ## Phase 6: A live run of five, and the documents
 

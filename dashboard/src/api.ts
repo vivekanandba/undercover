@@ -1,7 +1,13 @@
 export type Status =
-  "waiting" | "in_progress" | "waiting_for_sign_off" | "decided";
+  | "waiting"
+  | "in_progress"
+  | "waiting_for_sign_off"
+  | "decided"
+  | "left_for_handler";
 export type DecisionKind = "approve" | "decline" | "refer";
-export type StepKind = "tool_call" | "tool_result" | "message";
+export type StepKind =
+  "tool_call" | "tool_result" | "message" | "read" | "error";
+export type TodoStatus = "to_do" | "in_progress" | "done" | "left_for_handler";
 
 export interface ClaimSummary {
   claim_id: string;
@@ -11,6 +17,7 @@ export interface ClaimSummary {
   amount_claimed: number;
   submitted_on: string;
   status: Status;
+  attempts: number;
   decision: DecisionKind | null;
   payout: number | null;
 }
@@ -56,6 +63,7 @@ export interface Claim {
   amount_claimed: number;
   documents: ClaimDocument[];
   status: Status;
+  attempts: number;
   thread_id: string | null;
   decision: Decision | null;
   payment: Payment | null;
@@ -103,6 +111,21 @@ export interface Step {
   created_at: string;
 }
 
+export interface Todo {
+  claim_id: string;
+  content: string;
+  status: TodoStatus;
+}
+
+export interface Run {
+  run_id: number;
+  cap: number;
+  started_at: string;
+  finished_at: string | null;
+  summary: string | null;
+  todos: Todo[];
+}
+
 export interface Instructions {
   queue: string;
   claim: string;
@@ -136,6 +159,16 @@ function post<T>(path: string, body: object): Promise<T> {
   });
 }
 
+// Before the first run there's no current run, which is not an error.
+async function getCurrentRun(): Promise<Run | null> {
+  try {
+    return await request<Run>("/api/runs/current");
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  }
+}
+
 const claimPath = (claimId: string) =>
   `/api/claims/${encodeURIComponent(claimId)}`;
 
@@ -151,6 +184,7 @@ export const api = {
       `/api/customers/${encodeURIComponent(customerId)}/claims`,
     ),
   getInstructions: () => request<Instructions>("/api/instructions"),
+  getCurrentRun,
   listHandlers: () => request<Handler[]>("/api/handlers"),
   signOff: (claimId: string, handlerId: string) =>
     post<Claim>(`${claimPath(claimId)}/sign-off`, { handler_id: handlerId }),
