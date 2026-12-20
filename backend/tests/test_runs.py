@@ -1,21 +1,17 @@
-import sqlite3
 from contextlib import closing
 
 import pytest
 
-from backend.tests.test_workflow import decide, start
-
-
-def release(client, claim_id, reason="The model timed out"):
-    return client.post(f"/api/claims/{claim_id}/release", json={"reason": reason})
-
-
-def todo(claim_id, status="to_do"):
-    return {"claim_id": claim_id, "content": f"Decide {claim_id}", "status": status}
-
-
-def start_run(client, cap=5):
-    return client.post("/api/runs", json={"cap": cap}).json()
+from backend.database import connect
+from backend.tests.helpers import (
+    decide,
+    finish_run,
+    release,
+    start,
+    start_run,
+    todo,
+    write_todos,
+)
 
 
 def test_no_run_before_the_first(client):
@@ -23,7 +19,7 @@ def test_no_run_before_the_first(client):
 
 
 def test_start_run(client):
-    run = start_run(client)
+    run = start_run(client).json()
     assert run["cap"] == 5
     assert run["finished_at"] is None
     assert run["summary"] is None
@@ -32,45 +28,40 @@ def test_start_run(client):
 
 
 def test_start_run_needs_a_cap_of_at_least_one(client):
-    assert client.post("/api/runs", json={"cap": 0}).status_code == 422
+    assert start_run(client, 0).status_code == 422
 
 
 def test_write_todos_replaces_the_list(client):
-    run_id = start_run(client)["run_id"]
+    run_id = start_run(client).json()["run_id"]
     three = [todo("CLM-1001"), todo("CLM-1002", "in_progress"), todo("CLM-1003")]
-    response = client.put(f"/api/runs/{run_id}/todos", json={"todos": three})
+    response = write_todos(client, run_id, three)
     assert response.status_code == 200
     assert client.get("/api/runs/current").json()["todos"] == three
     two = [todo("CLM-1001", "done"), todo("CLM-1002", "left_for_handler")]
-    client.put(f"/api/runs/{run_id}/todos", json={"todos": two})
+    write_todos(client, run_id, two)
     assert client.get("/api/runs/current").json()["todos"] == two
 
 
 def test_write_todos_checks_the_status_and_the_run(client):
-    run_id = start_run(client)["run_id"]
+    run_id = start_run(client).json()["run_id"]
     bad = [todo("CLM-1001", "maybe")]
-    assert (
-        client.put(f"/api/runs/{run_id}/todos", json={"todos": bad}).status_code == 422
-    )
-    none = client.put("/api/runs/99/todos", json={"todos": []})
+    assert write_todos(client, run_id, bad).status_code == 422
+    none = write_todos(client, 99, [])
     assert none.status_code == 404
 
 
 def test_finish_run(client):
-    run_id = start_run(client)["run_id"]
-    response = client.post(f"/api/runs/{run_id}/finish", json={"summary": "All done."})
+    run_id = start_run(client).json()["run_id"]
+    response = finish_run(client, run_id, "All done.")
     assert response.json()["summary"] == "All done."
     assert response.json()["finished_at"] is not None
-    again = client.post(f"/api/runs/{run_id}/finish", json={"summary": "Again."})
+    again = finish_run(client, run_id, "Again.")
     assert again.status_code == 409
-    late = client.put(f"/api/runs/{run_id}/todos", json={"todos": []})
+    late = write_todos(client, run_id, [])
     assert late.status_code == 409
-    assert client.post("/api/runs/99/finish", json={"summary": "x"}).status_code == 404
-    empty = client.post("/api/runs", json={"cap": 1}).json()["run_id"]
-    assert (
-        client.post(f"/api/runs/{empty}/finish", json={"summary": ""}).status_code
-        == 422
-    )
+    assert finish_run(client, 99, "x").status_code == 404
+    empty = start_run(client, 1).json()["run_id"]
+    assert finish_run(client, empty, "").status_code == 422
 
 
 def test_release_puts_a_claim_back_then_leaves_it_for_a_handler(client):
@@ -108,12 +99,12 @@ def test_release_needs_a_reason_and_a_known_claim(client):
     assert release(client, "CLM-9999").status_code == 404
 
 
-def test_start_run_tidies_up_after_a_run_that_stopped(client, database):
-    first = start_run(client)["run_id"]
+def test_start_run_tidies_up_after_a_run_that_stopped(client):
+    first = start_run(client).json()["run_id"]
     start(client, "CLM-1002")
     start(client, "CLM-1003")
     decide(client, "CLM-1003", "decline", 0)
-    second = start_run(client)
+    second = start_run(client).json()
     assert second["run_id"] != first
     claims = {c["claim_id"]: c for c in client.get("/api/claims").json()}
     assert claims["CLM-1002"]["status"] == "waiting"
@@ -122,8 +113,17 @@ def test_start_run_tidies_up_after_a_run_that_stopped(client, database):
     assert claims["CLM-1003"]["attempts"] == 0
     steps = client.get("/api/claims/CLM-1002/steps").json()
     assert "The last run stopped while working this claim" in steps[-1]["content"]
-    with closing(sqlite3.connect(database)) as db:
+    with closing(connect()) as db:
         summary = db.execute(
             "SELECT summary FROM runs WHERE run_id = ?", (first,)
         ).fetchone()[0]
     assert summary == "Stopped before it finished"
+
+
+def test_write_todos_keeps_to_the_cap(client):
+    run_id = start_run(client, 2).json()["run_id"]
+    three = [todo("CLM-1001"), todo("CLM-1002"), todo("CLM-1003")]
+    response = write_todos(client, run_id, three)
+    assert response.status_code == 422
+    assert response.json()["detail"] == f"Run {run_id} is capped at 2 claims"
+    assert write_todos(client, run_id, three[:2]).status_code == 200

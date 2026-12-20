@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ApiError } from "./api";
+import { isNotFound } from "./api";
 
 export const REFRESH_MS = 2000;
 
@@ -27,8 +27,7 @@ export function useLoad<T>(
           if (active) setLoaded({ data });
         },
         (error: unknown) => {
-          if (error instanceof ApiError && error.status === 404)
-            clearInterval(timer);
+          if (isNotFound(error)) clearInterval(timer);
           if (active)
             setLoaded((previous) => ({
               data: previous.data,

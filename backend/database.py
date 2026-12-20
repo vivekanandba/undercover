@@ -7,6 +7,8 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from backend.models import Status
+
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
 
@@ -165,8 +167,11 @@ def seed(path: Path) -> dict[str, int]:
             [(p["policy_id"], json.dumps(p)) for p in policies],
         )
         connection.executemany(
-            "INSERT INTO claims VALUES (?, ?, ?, 'waiting', NULL, 0)",
-            [(c["claim_id"], c["customer_id"], json.dumps(c)) for c in claims],
+            "INSERT INTO claims VALUES (?, ?, ?, ?, NULL, 0)",
+            [
+                (c["claim_id"], c["customer_id"], json.dumps(c), Status.WAITING)
+                for c in claims
+            ],
         )
     return {
         "claims": len(claims),

@@ -1,6 +1,7 @@
 import { Link } from "react-router";
 import { api, type Run } from "../api";
 import { time } from "../format";
+import { claimLink } from "../routes";
 import { REFRESH_MS, useLoad } from "../useLoad";
 import { TodoChip } from "./Chips";
 import { Message } from "./Message";
@@ -38,7 +39,7 @@ function RunDetails({ run }: Readonly<{ run: Run }>) {
           {run.todos.map((todo) => (
             <li className="todo" key={todo.claim_id}>
               <TodoChip status={todo.status} />
-              <Link className="mono" to={`/claims/${todo.claim_id}`}>
+              <Link className="mono" to={claimLink(todo.claim_id)}>
                 {todo.claim_id}
               </Link>
               <span>{todo.content}</span>

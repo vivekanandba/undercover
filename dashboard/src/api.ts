@@ -159,33 +159,39 @@ function post<T>(path: string, body: object): Promise<T> {
   });
 }
 
+export function isNotFound(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404;
+}
+
+const BASE = "/api";
+
 // Before the first run there's no current run, which is not an error.
 async function getCurrentRun(): Promise<Run | null> {
   try {
-    return await request<Run>("/api/runs/current");
+    return await request<Run>(`${BASE}/runs/current`);
   } catch (error) {
-    if (error instanceof ApiError && error.status === 404) return null;
+    if (isNotFound(error)) return null;
     throw error;
   }
 }
 
 const claimPath = (claimId: string) =>
-  `/api/claims/${encodeURIComponent(claimId)}`;
+  `${BASE}/claims/${encodeURIComponent(claimId)}`;
 
 export const api = {
-  listClaims: () => request<ClaimSummary[]>("/api/claims"),
+  listClaims: () => request<ClaimSummary[]>(`${BASE}/claims`),
   getClaim: (claimId: string) => request<Claim>(claimPath(claimId)),
   listSteps: (claimId: string) =>
     request<Step[]>(`${claimPath(claimId)}/steps`),
   getPolicy: (policyId: string) =>
-    request<Policy>(`/api/policies/${encodeURIComponent(policyId)}`),
+    request<Policy>(`${BASE}/policies/${encodeURIComponent(policyId)}`),
   getClaimHistory: (customerId: string) =>
     request<PreviousClaim[]>(
-      `/api/customers/${encodeURIComponent(customerId)}/claims`,
+      `${BASE}/customers/${encodeURIComponent(customerId)}/claims`,
     ),
-  getInstructions: () => request<Instructions>("/api/instructions"),
+  getInstructions: () => request<Instructions>(`${BASE}/instructions`),
   getCurrentRun,
-  listHandlers: () => request<Handler[]>("/api/handlers"),
+  listHandlers: () => request<Handler[]>(`${BASE}/handlers`),
   signOff: (claimId: string, handlerId: string) =>
     post<Claim>(`${claimPath(claimId)}/sign-off`, { handler_id: handlerId }),
 };

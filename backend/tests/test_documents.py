@@ -75,5 +75,5 @@ def test_sections_hold_every_line_under_the_headings(client, document):
 def test_instructions_are_the_two_files(client):
     instructions = client.get("/api/instructions").json()
     assert set(instructions) == {"queue", "claim"}
-    assert "list_sections" in instructions["claim"]
+    assert "claims manual" in instructions["claim"]
     assert "work_claim" in instructions["queue"]

@@ -4,15 +4,10 @@ import { DecisionChip, StatusChip } from "../components/Chips";
 import { Message } from "../components/Message";
 import { RunPanel } from "../components/RunPanel";
 import { date, label, money, statusLabels } from "../format";
+import { claimLink } from "../routes";
 import { REFRESH_MS, useLoad } from "../useLoad";
 
-const states: Status[] = [
-  "waiting",
-  "in_progress",
-  "waiting_for_sign_off",
-  "decided",
-  "left_for_handler",
-];
+const states = Object.keys(statusLabels) as Status[];
 
 export function QueuePage() {
   const { data: claims, error } = useLoad(api.listClaims, REFRESH_MS);
@@ -56,7 +51,7 @@ export function QueuePage() {
             {claims.map((claim) => (
               <tr key={claim.claim_id}>
                 <td className="nowrap">
-                  <Link className="mono" to={`/claims/${claim.claim_id}`}>
+                  <Link className="mono" to={claimLink(claim.claim_id)}>
                     {claim.claim_id}
                   </Link>
                 </td>

@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import { useParams } from "react-router";
-import { ApiError, api, type Claim } from "../api";
+import { api, isNotFound, type Claim } from "../api";
 import { StatusChip } from "../components/Chips";
 import { DecisionPanel } from "../components/DecisionPanel";
 import { Message } from "../components/Message";
@@ -15,8 +15,7 @@ export function ClaimPage() {
   const { data: claim, error, reload } = useLoad(load, REFRESH_MS);
 
   if (!claim) {
-    if (error instanceof ApiError && error.status === 404)
-      return <p className="message">Claim not found</p>;
+    if (isNotFound(error)) return <p className="message">Claim not found</p>;
     return <Message error={error} />;
   }
 

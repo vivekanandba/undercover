@@ -1,33 +1,6 @@
-import sqlite3
-from contextlib import closing
-
 import pytest
 
-
-def start(client, claim_id):
-    return client.post(f"/api/claims/{claim_id}/start", json={"thread_id": "t-1"})
-
-
-def decide(client, claim_id, decision, payout):
-    return client.post(
-        f"/api/claims/{claim_id}/decision",
-        json={
-            "decision": decision,
-            "payout": payout,
-            "section": "Section 3, Trip Delay",
-            "reason": "The delay was covered.",
-        },
-    )
-
-
-def pay(client, claim_id, amount):
-    return client.post(f"/api/claims/{claim_id}/payment", json={"amount": amount})
-
-
-def sign_off(client, claim_id, handler_id):
-    return client.post(
-        f"/api/claims/{claim_id}/sign-off", json={"handler_id": handler_id}
-    )
+from backend.tests.helpers import decide, execute, pay, sign_off, start, step
 
 
 def test_start_claim(client):
@@ -39,23 +12,14 @@ def test_start_claim(client):
 
 
 def test_start_needs_a_thread_id(client):
-    response = client.post("/api/claims/CLM-1001/start", json={"thread_id": ""})
-    assert response.status_code == 422
+    assert start(client, "CLM-1001", "").status_code == 422
 
 
 def test_steps(client):
-    assert (
-        client.post(
-            "/api/claims/CLM-1001/steps", json={"kind": "message", "content": "Hi"}
-        ).status_code
-        == 409
-    )
+    assert step(client, "CLM-1001", "message", "Hi").status_code == 409
     start(client, "CLM-1001")
     for kind, content in (("tool_call", "get_claim"), ("tool_result", "{}")):
-        response = client.post(
-            "/api/claims/CLM-1001/steps", json={"kind": kind, "content": content}
-        )
-        assert response.status_code == 200
+        assert step(client, "CLM-1001", kind, content).status_code == 200
     steps = client.get("/api/claims/CLM-1001/steps").json()
     assert [(s["kind"], s["content"]) for s in steps] == [
         ("tool_call", "get_claim"),
@@ -69,10 +33,7 @@ def test_steps(client):
 
 def test_step_kind_must_be_known(client):
     start(client, "CLM-1001")
-    response = client.post(
-        "/api/claims/CLM-1001/steps", json={"kind": "thought", "content": "Hmm"}
-    )
-    assert response.status_code == 422
+    assert step(client, "CLM-1001", "thought", "Hmm").status_code == 422
 
 
 def test_decision_needs_a_claim_in_progress(client):
@@ -93,16 +54,7 @@ def test_decision_needs_a_claim_in_progress(client):
 )
 def test_invalid_decisions(client, decision, payout, section):
     start(client, "CLM-1001")
-    response = client.post(
-        "/api/claims/CLM-1001/decision",
-        json={
-            "decision": decision,
-            "payout": payout,
-            "section": section,
-            "reason": "Because.",
-        },
-    )
-    assert response.status_code == 422
+    assert decide(client, "CLM-1001", decision, payout, section).status_code == 422
     assert client.get("/api/claims/CLM-1001").json()["decision"] is None
 
 
@@ -179,9 +131,8 @@ def test_sign_off_needs_a_claim_waiting_for_it(client):
     assert sign_off(client, "CLM-1001", "HND-01").status_code == 409
 
 
-def test_sign_off_needs_a_handler_who_can_approve(client, database):
-    with closing(sqlite3.connect(database)) as db, db:
-        db.execute("UPDATE handlers SET can_approve_over_limit = 0")
+def test_sign_off_needs_a_handler_who_can_approve(client):
+    execute("UPDATE handlers SET can_approve_over_limit = 0")
     start(client, "CLM-1002")
     decide(client, "CLM-1002", "approve", 1350.0)
     response = sign_off(client, "CLM-1002", "HND-02")

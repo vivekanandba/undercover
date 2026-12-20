@@ -32,6 +32,6 @@ test("the header opens the instructions", async ({ page }) => {
     page.getByRole("heading", { name: "Working a claim" }),
   ).toBeVisible();
   await expect(
-    page.getByText(/You decide one travel insurance claim/),
+    page.getByText(/Your goal is to decide one claim/),
   ).toBeVisible();
 });

@@ -1,14 +1,33 @@
 """The shapes of the backend's requests and responses."""
 
+from enum import StrEnum
 from typing import Literal, Self
 
 from pydantic import BaseModel, Field, model_validator
 
-Status = Literal[
-    "waiting", "in_progress", "waiting_for_sign_off", "decided", "left_for_handler"
-]
-DecisionKind = Literal["approve", "decline", "refer"]
-StepKind = Literal["tool_call", "tool_result", "message", "read", "error"]
+
+class Status(StrEnum):
+    WAITING = "waiting"
+    IN_PROGRESS = "in_progress"
+    WAITING_FOR_SIGN_OFF = "waiting_for_sign_off"
+    DECIDED = "decided"
+    LEFT_FOR_HANDLER = "left_for_handler"
+
+
+class DecisionKind(StrEnum):
+    APPROVE = "approve"
+    DECLINE = "decline"
+    REFER = "refer"
+
+
+class StepKind(StrEnum):
+    TOOL_CALL = "tool_call"
+    TOOL_RESULT = "tool_result"
+    MESSAGE = "message"
+    READ = "read"
+    ERROR = "error"
+
+
 TodoStatus = Literal["to_do", "in_progress", "done", "left_for_handler"]
 
 
@@ -159,9 +178,9 @@ class DecisionRequest(BaseModel):
     @model_validator(mode="after")
     def check_payout(self) -> Self:
         """An approval pays something, and a decline or referral pays nothing."""
-        if self.decision == "approve" and self.payout == 0:
+        if self.decision == DecisionKind.APPROVE and self.payout == 0:
             raise ValueError("An approval needs a payout above zero")
-        if self.decision != "approve" and self.payout != 0:
+        if self.decision != DecisionKind.APPROVE and self.payout != 0:
             raise ValueError("A decline or a referral has a payout of zero")
         return self
 

@@ -6,15 +6,16 @@ from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, closing
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
 
 from backend.database import connect, database_path, seed
 from backend.models import (
     Claim,
     ClaimSummary,
     Decision,
+    DecisionKind,
     DecisionRequest,
     FinishRequest,
     Handler,
@@ -31,7 +32,9 @@ from backend.models import (
     SectionSummary,
     SignOffRequest,
     StartRequest,
+    Status,
     Step,
+    StepKind,
     StepRequest,
     Todo,
     TodosRequest,
@@ -50,6 +53,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="UnderCover", lifespan=lifespan)
+api = APIRouter(prefix="/api")
 
 
 def database() -> Iterator[sqlite3.Connection]:
@@ -76,6 +80,11 @@ def approval_limit(db: sqlite3.Connection) -> float:
     return db.execute("SELECT payout_approval_limit FROM settings").fetchone()[0]
 
 
+def shown_limit(db: sqlite3.Connection) -> str:
+    """The approval limit as shown in messages, like $1,000.00."""
+    return dollars(approval_limit(db))
+
+
 def find_claim(db: sqlite3.Connection, claim_id: str) -> sqlite3.Row:
     """Return one claim's row, or raise a 404."""
     row = db.execute(
@@ -86,17 +95,19 @@ def find_claim(db: sqlite3.Connection, claim_id: str) -> sqlite3.Row:
     return row
 
 
+def claim_fields(row: sqlite3.Row) -> dict[str, Any]:
+    """The claim's own record, with where it stands in the queue."""
+    return json.loads(row["record"]) | {
+        "status": row["status"],
+        "attempts": row["attempts"],
+        "customer_name": row["customer_name"],
+    }
+
+
 def to_summary(row: sqlite3.Row) -> ClaimSummary:
     """Build a claim's line in the queue from its row."""
     return ClaimSummary(
-        **json.loads(row["record"])
-        | {
-            "status": row["status"],
-            "attempts": row["attempts"],
-            "customer_name": row["customer_name"],
-            "decision": row["decision"],
-            "payout": row["payout"],
-        }
+        **claim_fields(row), decision=row["decision"], payout=row["payout"]
     )
 
 
@@ -109,15 +120,10 @@ def to_claim(row: sqlite3.Row) -> Claim:
     if row["paid_at"] is not None:
         payment = Payment(**{field: row[field] for field in Payment.model_fields})
     return Claim(
-        **json.loads(row["record"])
-        | {
-            "status": row["status"],
-            "attempts": row["attempts"],
-            "customer_name": row["customer_name"],
-            "thread_id": row["thread_id"],
-            "decision": decision,
-            "payment": payment,
-        }
+        **claim_fields(row),
+        thread_id=row["thread_id"],
+        decision=decision,
+        payment=payment,
     )
 
 
@@ -133,7 +139,9 @@ def pay(
     return payment
 
 
-def add_step(db: sqlite3.Connection, claim_id: str, kind: str, content: str) -> Step:
+def add_step(
+    db: sqlite3.Connection, claim_id: str, kind: StepKind, content: str
+) -> Step:
     """Record one step on a started claim."""
     row = db.execute(
         "INSERT INTO steps (claim_id, thread_id, kind, content, created_at)"
@@ -150,10 +158,10 @@ def release(db: sqlite3.Connection, claim_id: str, reason: str) -> None:
     left = attempts >= MAX_ATTEMPTS
     db.execute(
         "UPDATE claims SET status = ?, attempts = ? WHERE claim_id = ?",
-        ("left_for_handler" if left else "waiting", attempts, claim_id),
+        (Status.LEFT_FOR_HANDLER if left else Status.WAITING, attempts, claim_id),
     )
     outcome = "Left for a handler" if left else "Back in the queue"
-    add_step(db, claim_id, "error", f"Failed: {reason}. {outcome}.")
+    add_step(db, claim_id, StepKind.ERROR, f"Failed: {reason}. {outcome}.")
 
 
 def find_run(db: sqlite3.Connection, run_id: int) -> sqlite3.Row:
@@ -162,6 +170,29 @@ def find_run(db: sqlite3.Connection, run_id: int) -> sqlite3.Row:
     if row is None:
         raise HTTPException(404, f"Run {run_id} not found")
     return row
+
+
+def open_run(db: sqlite3.Connection, run_id: int) -> sqlite3.Row:
+    """Return a run that hasn't finished, or raise a 404 or a 409."""
+    run = find_run(db, run_id)
+    if run["finished_at"] is not None:
+        raise HTTPException(409, f"Run {run_id} has finished")
+    return run
+
+
+def tidy_up(db: sqlite3.Connection) -> None:
+    """Finish any run that never ended, and release the claims it left in progress."""
+    db.execute(
+        "UPDATE runs SET finished_at = ?, summary = 'Stopped before it finished'"
+        " WHERE finished_at IS NULL",
+        (now(),),
+    )
+    stuck = db.execute(
+        "SELECT claim_id FROM claim_view WHERE status = ? AND decision IS NULL",
+        (Status.IN_PROGRESS,),
+    ).fetchall()
+    for row in stuck:
+        release(db, row["claim_id"], "The last run stopped while working this claim")
 
 
 def to_run(db: sqlite3.Connection, row: sqlite3.Row) -> Run:
@@ -174,26 +205,26 @@ def to_run(db: sqlite3.Connection, row: sqlite3.Row) -> Run:
     return Run(**dict(row), todos=[Todo(**dict(todo)) for todo in todos])
 
 
-@app.get("/api/health", operation_id="health")
+@api.get("/health", operation_id="health")
 def health() -> dict[str, str]:
     """Check that the backend is running."""
     return {"status": "ok"}
 
 
-@app.get("/api/claims", operation_id="list_claims")
+@api.get("/claims", operation_id="list_claims")
 def list_claims(db: Database) -> list[ClaimSummary]:
     """List every claim in the queue, in id order."""
     rows = db.execute("SELECT * FROM claim_view ORDER BY claim_id").fetchall()
     return [to_summary(row) for row in rows]
 
 
-@app.get("/api/claims/{claim_id}", operation_id="get_claim")
+@api.get("/claims/{claim_id}", operation_id="get_claim")
 def get_claim(claim_id: str, db: Database) -> Claim:
     """Get one claim in full: the story, the items claimed and the documents."""
     return to_claim(find_claim(db, claim_id))
 
 
-@app.get("/api/policies/{policy_id}", operation_id="get_policy")
+@api.get("/policies/{policy_id}", operation_id="get_policy")
 def get_policy(policy_id: str, db: Database) -> Policy:
     """Get a policy: the plan, add-ons, purchase date, trip and travelers."""
     row = db.execute(
@@ -204,7 +235,7 @@ def get_policy(policy_id: str, db: Database) -> Policy:
     return Policy(**json.loads(row["record"]))
 
 
-@app.get("/api/customers/{customer_id}/claims", operation_id="get_claim_history")
+@api.get("/customers/{customer_id}/claims", operation_id="get_claim_history")
 def get_claim_history(customer_id: str, db: Database) -> list[PreviousClaim]:
     """Get a customer's earlier claims, with the outcome and the amount paid."""
     row = db.execute(
@@ -217,7 +248,7 @@ def get_claim_history(customer_id: str, db: Database) -> list[PreviousClaim]:
     ]
 
 
-@app.get("/api/instructions", operation_id="get_instructions")
+@api.get("/instructions", operation_id="get_instructions")
 def get_instructions() -> Instructions:
     """Get the agent's instructions for running the queue and for working a claim."""
     return Instructions(
@@ -226,7 +257,7 @@ def get_instructions() -> Instructions:
     )
 
 
-@app.get("/api/documents/{document}/sections", operation_id="list_sections")
+@api.get("/documents/{document}/sections", operation_id="list_sections")
 def list_sections(document: str, db: Database) -> list[SectionSummary]:
     """List the numbered sections of the policy wording or the claims manual."""
     rows = db.execute(
@@ -239,7 +270,7 @@ def list_sections(document: str, db: Database) -> list[SectionSummary]:
     return [SectionSummary(**dict(row)) for row in rows]
 
 
-@app.get("/api/documents/{document}/sections/{number}", operation_id="read_section")
+@api.get("/documents/{document}/sections/{number}", operation_id="read_section")
 def read_section(document: str, number: int, db: Database) -> Section:
     """Read one section of the policy wording or the claims manual in full."""
     row = db.execute(
@@ -250,7 +281,7 @@ def read_section(document: str, number: int, db: Database) -> Section:
     return Section(**dict(row))
 
 
-@app.get("/api/search", operation_id="search_documents")
+@api.get("/search", operation_id="search_documents")
 def search_documents(
     query: Annotated[str, Query(pattern=r"\S")], db: Database
 ) -> list[SearchResult]:
@@ -275,26 +306,26 @@ def search_documents(
     return results
 
 
-@app.get("/api/handlers", operation_id="list_handlers")
+@api.get("/handlers", operation_id="list_handlers")
 def list_handlers(db: Database) -> list[Handler]:
     """List the claims handlers."""
     rows = db.execute("SELECT * FROM handlers ORDER BY handler_id").fetchall()
     return [Handler(**dict(row)) for row in rows]
 
 
-@app.post("/api/claims/{claim_id}/start", operation_id="start_claim")
+@api.post("/claims/{claim_id}/start", operation_id="start_claim")
 def start_claim(claim_id: str, request: StartRequest, db: Database) -> Claim:
     """Start work on a waiting claim, which moves it to in progress."""
-    if find_claim(db, claim_id)["status"] != "waiting":
+    if find_claim(db, claim_id)["status"] != Status.WAITING:
         raise HTTPException(409, f"Claim {claim_id} is not waiting")
     db.execute(
-        "UPDATE claims SET status = 'in_progress', thread_id = ? WHERE claim_id = ?",
-        (request.thread_id, claim_id),
+        "UPDATE claims SET status = ?, thread_id = ? WHERE claim_id = ?",
+        (Status.IN_PROGRESS, request.thread_id, claim_id),
     )
     return to_claim(find_claim(db, claim_id))
 
 
-@app.post("/api/claims/{claim_id}/steps", operation_id="record_step")
+@api.post("/claims/{claim_id}/steps", operation_id="record_step")
 def record_step(claim_id: str, request: StepRequest, db: Database) -> Step:
     """Record one step of the agent's work on a claim."""
     if find_claim(db, claim_id)["thread_id"] is None:
@@ -302,7 +333,7 @@ def record_step(claim_id: str, request: StepRequest, db: Database) -> Step:
     return add_step(db, claim_id, request.kind, request.content)
 
 
-@app.get("/api/claims/{claim_id}/steps", operation_id="list_steps")
+@api.get("/claims/{claim_id}/steps", operation_id="list_steps")
 def list_steps(claim_id: str, db: Database) -> list[Step]:
     """List the steps of the agent's work on a claim, in order."""
     find_claim(db, claim_id)
@@ -312,36 +343,36 @@ def list_steps(claim_id: str, db: Database) -> list[Step]:
     return [Step(**dict(row)) for row in rows]
 
 
-@app.post("/api/claims/{claim_id}/decision", operation_id="record_decision")
+@api.post("/claims/{claim_id}/decision", operation_id="record_decision")
 def record_decision(claim_id: str, request: DecisionRequest, db: Database) -> Claim:
     """Record the decision on a claim; an approval over the limit waits for sign-off."""
-    if find_claim(db, claim_id)["status"] != "in_progress":
+    if find_claim(db, claim_id)["status"] != Status.IN_PROGRESS:
         raise HTTPException(409, f"Claim {claim_id} is not in progress")
     payout = round(request.payout, 2)
-    held = request.decision == "approve" and payout > approval_limit(db)
+    held = request.decision == DecisionKind.APPROVE and payout > approval_limit(db)
     db.execute(
         "INSERT INTO decisions VALUES (?, ?, ?, ?, ?, ?)",
         (claim_id, request.decision, payout, request.section, request.reason, now()),
     )
     db.execute(
         "UPDATE claims SET status = ? WHERE claim_id = ?",
-        ("waiting_for_sign_off" if held else "decided", claim_id),
+        (Status.WAITING_FOR_SIGN_OFF if held else Status.DECIDED, claim_id),
     )
     return to_claim(find_claim(db, claim_id))
 
 
-@app.post("/api/claims/{claim_id}/payment", operation_id="pay_claim")
+@api.post("/claims/{claim_id}/payment", operation_id="pay_claim")
 def pay_claim(claim_id: str, request: PaymentRequest, db: Database) -> Payment:
     """Pay an approved claim its payout, unless it needs a handler's sign-off."""
     claim = find_claim(db, claim_id)
-    if claim["decision"] != "approve":
+    if claim["decision"] != DecisionKind.APPROVE:
         raise HTTPException(409, f"Claim {claim_id} has not been approved")
     if claim["paid_at"] is not None:
         raise HTTPException(409, f"Claim {claim_id} has already been paid")
-    if claim["status"] == "waiting_for_sign_off":
+    if claim["status"] == Status.WAITING_FOR_SIGN_OFF:
         raise HTTPException(
             403,
-            f"A payout over {dollars(approval_limit(db))} needs a handler's sign-off",
+            f"A payout over {shown_limit(db)} needs a handler's sign-off",
         )
     if round(request.amount, 2) != claim["payout"]:
         raise HTTPException(
@@ -350,11 +381,11 @@ def pay_claim(claim_id: str, request: PaymentRequest, db: Database) -> Payment:
     return pay(db, claim_id, claim["payout"], None)
 
 
-@app.post("/api/claims/{claim_id}/sign-off", operation_id="sign_off_claim")
+@api.post("/claims/{claim_id}/sign-off", operation_id="sign_off_claim")
 def sign_off_claim(claim_id: str, request: SignOffRequest, db: Database) -> Claim:
     """Sign off a held payout as a handler, which pays it and decides the claim."""
     claim = find_claim(db, claim_id)
-    if claim["status"] != "waiting_for_sign_off":
+    if claim["status"] != Status.WAITING_FOR_SIGN_OFF:
         raise HTTPException(409, f"Claim {claim_id} is not waiting for sign-off")
     row = db.execute(
         "SELECT * FROM handlers WHERE handler_id = ?", (request.handler_id,)
@@ -364,19 +395,20 @@ def sign_off_claim(claim_id: str, request: SignOffRequest, db: Database) -> Clai
     handler = Handler(**dict(row))
     if not handler.can_approve_over_limit:
         raise HTTPException(
-            403,
-            f"{handler.name} can't sign off payouts over {dollars(approval_limit(db))}",
+            403, f"{handler.name} can't sign off payouts over {shown_limit(db)}"
         )
     pay(db, claim_id, claim["payout"], handler.name)
-    db.execute("UPDATE claims SET status = 'decided' WHERE claim_id = ?", (claim_id,))
+    db.execute(
+        "UPDATE claims SET status = ? WHERE claim_id = ?", (Status.DECIDED, claim_id)
+    )
     return to_claim(find_claim(db, claim_id))
 
 
-@app.post("/api/claims/{claim_id}/release", operation_id="release_claim")
+@api.post("/claims/{claim_id}/release", operation_id="release_claim")
 def release_claim(claim_id: str, request: ReleaseRequest, db: Database) -> Claim:
     """Put a claim that failed before its decision back in the queue."""
     claim = find_claim(db, claim_id)
-    if claim["status"] != "in_progress" or claim["decision"] is not None:
+    if claim["status"] != Status.IN_PROGRESS or claim["decision"] is not None:
         raise HTTPException(
             409, f"Claim {claim_id} is not in progress without a decision"
         )
@@ -384,20 +416,10 @@ def release_claim(claim_id: str, request: ReleaseRequest, db: Database) -> Claim
     return to_claim(find_claim(db, claim_id))
 
 
-@app.post("/api/runs", operation_id="start_run")
+@api.post("/runs", operation_id="start_run")
 def start_run(request: RunRequest, db: Database) -> Run:
     """Start a run, first tidying up after any run that never finished."""
-    db.execute(
-        "UPDATE runs SET finished_at = ?, summary = 'Stopped before it finished'"
-        " WHERE finished_at IS NULL",
-        (now(),),
-    )
-    stuck = db.execute(
-        "SELECT claim_id FROM claim_view"
-        " WHERE status = 'in_progress' AND decision IS NULL"
-    ).fetchall()
-    for row in stuck:
-        release(db, row["claim_id"], "The last run stopped while working this claim")
+    tidy_up(db)
     row = db.execute(
         "INSERT INTO runs (cap, started_at) VALUES (?, ?) RETURNING *",
         (request.cap, now()),
@@ -405,7 +427,7 @@ def start_run(request: RunRequest, db: Database) -> Run:
     return to_run(db, row)
 
 
-@app.get("/api/runs/current", operation_id="get_current_run")
+@api.get("/runs/current", operation_id="get_current_run")
 def get_current_run(db: Database) -> Run:
     """Get the latest run with its to-do list."""
     row = db.execute("SELECT * FROM runs ORDER BY run_id DESC LIMIT 1").fetchone()
@@ -414,11 +436,12 @@ def get_current_run(db: Database) -> Run:
     return to_run(db, row)
 
 
-@app.put("/api/runs/{run_id}/todos", operation_id="write_todos")
+@api.put("/runs/{run_id}/todos", operation_id="write_todos")
 def write_todos(run_id: int, request: TodosRequest, db: Database) -> Run:
-    """Replace a run's to-do list with the agent's latest plan."""
-    if find_run(db, run_id)["finished_at"] is not None:
-        raise HTTPException(409, f"Run {run_id} has finished")
+    """Replace a run's to-do list with the agent's latest plan, up to its cap."""
+    cap = open_run(db, run_id)["cap"]
+    if len(request.todos) > cap:
+        raise HTTPException(422, f"Run {run_id} is capped at {cap} claims")
     db.execute("DELETE FROM todos WHERE run_id = ?", (run_id,))
     db.executemany(
         "INSERT INTO todos VALUES (?, ?, ?, ?, ?)",
@@ -430,13 +453,15 @@ def write_todos(run_id: int, request: TodosRequest, db: Database) -> Run:
     return to_run(db, find_run(db, run_id))
 
 
-@app.post("/api/runs/{run_id}/finish", operation_id="finish_run")
+@api.post("/runs/{run_id}/finish", operation_id="finish_run")
 def finish_run(run_id: int, request: FinishRequest, db: Database) -> Run:
     """End a run with its summary for the handlers."""
-    if find_run(db, run_id)["finished_at"] is not None:
-        raise HTTPException(409, f"Run {run_id} has finished")
+    open_run(db, run_id)
     db.execute(
         "UPDATE runs SET finished_at = ?, summary = ? WHERE run_id = ?",
         (now(), request.summary, run_id),
     )
     return to_run(db, find_run(db, run_id))
+
+
+app.include_router(api)
