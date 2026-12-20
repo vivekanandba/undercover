@@ -117,7 +117,22 @@ class Step(BaseModel):
 
 
 class Instructions(BaseModel):
+    queue: str
+    claim: str
+
+
+class SectionSummary(BaseModel):
+    document: str
+    number: int
+    title: str
+
+
+class Section(SectionSummary):
     text: str
+
+
+class SearchResult(SectionSummary):
+    lines: list[str]
 
 
 class StartRequest(BaseModel):

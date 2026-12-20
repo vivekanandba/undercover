@@ -66,9 +66,11 @@ def test_tools_are_named_after_backend_operations(client):
 
 
 def test_get_instructions(client):
-    text = client.get("/api/instructions").json()["text"]
-    assert text.startswith("# UnderCover Agent")
-    assert "## 10. How we work out your payment" in text
+    instructions = client.get("/api/instructions").json()
+    assert instructions["queue"].startswith("# UnderCover Agent: running the queue")
+    assert instructions["claim"].startswith("# UnderCover Agent: working a claim")
+    for text in instructions.values():
+        assert "## 10. How we work out your payment" not in text
 
 
 def test_run_approves_and_pays_within_the_limit(client):
@@ -109,7 +111,7 @@ def test_run_uses_the_instructions_from_the_backend(client):
     main.run("CLM-1003", "thread-1", stub)
     system = stub.prompts[0][0]
     assert isinstance(system, SystemMessage)
-    assert system.content == client.get("/api/instructions").json()["text"]
+    assert system.content == client.get("/api/instructions").json()["claim"]
 
 
 def test_payment_over_the_limit_is_refused(client):

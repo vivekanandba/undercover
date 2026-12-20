@@ -5,6 +5,7 @@ The claims pilot in `docs/PLAN.md` is built: all six phases are done.
 The harness in `docs/PLAN_HARNESS.md` is being built. Done so far:
 
 - Phase 1: the backend keeps runs (`start_run`, `get_current_run`, `finish_run`) and each run's to-do list (`write_todos`). `release_claim` puts a claim that failed before its decision back in the queue, and leaves it for a handler (state `left_for_handler`) after its second failure. Starting a run finishes any run that never ended and releases claims it left in progress.
+- Phase 2: seeding splits the policy wording and the claims manual into numbered sections. `list_sections`, `read_section` and `search_documents` look them up. The instructions are in `backend/instructions/queue.md` and `claim.md`, and `get_instructions` serves both without pasting in the wording. The instructions page shows both. `SPEC.md` now includes the claims manual.
 
 ## Running it
 

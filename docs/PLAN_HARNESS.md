@@ -156,16 +156,16 @@ Add the `runs` and `todos` tables, the `attempts` column and the `left_for_handl
 
 Seed the wording and the manual into `sections`, and drop `settings.policy_wording`. Add `list_sections`, `read_section` and `search_documents`. Split the instructions into `queue.md` and `claim.md`, written from the wording and the manual, and change `get_instructions`. Update `docs/SPEC.md` so that the claims manual is part of the product, not "Not for now".
 
-- [ ] `uv run -m backend.seed` still prints `Seeded 25 claims, 50 policies, 49 customers and 3 handlers into undercover.db`
-- [ ] `curl -s localhost:8000/api/documents/policy_wording/sections` returns 12 sections, the first `1. Your plan` and the last `12. Definitions`. `claims_manual` returns 14, including `9. Repeat claims` and `10. Meals without receipts`
-- [ ] `read_section` for `claims_manual` section 9 returns its title and its full text, which begins "Before deciding any claim, check the customer's claim history"
-- [ ] `curl -s 'localhost:8000/api/search?query=wild%20animal'` returns `claims_manual` section 7 with the line about wild animals. `query=receipts%20meals` includes `claims_manual` section 10
-- [ ] An unknown document, an unknown section number and an empty query return 404, 404 and 422
-- [ ] pytest: the sections of each document, joined back together, contain every line of the file under its headings
-- [ ] `curl -s localhost:8000/api/instructions` returns `queue` and `claim`. Neither contains `## 10. How we work out your payment`, so the wording is no longer pasted in
-- [ ] `grep -rn evals backend agent dashboard/src` finds nothing
-- [ ] `docs/SPEC.md` describes the claims manual as part of the product, and "Not for now" no longer lists it
-- [ ] `npm run check` passes (the dashboard's instructions page reads the new shape here, and is redesigned in phase 5)
+- [x] `uv run -m backend.seed` still prints `Seeded 25 claims, 50 policies, 49 customers and 3 handlers into undercover.db`
+- [x] `curl -s localhost:8000/api/documents/policy_wording/sections` returns 12 sections, the first `1. Your plan` and the last `12. Definitions`. `claims_manual` returns 14, including `9. Repeat claims` and `10. Meals without receipts`
+- [x] `read_section` for `claims_manual` section 9 returns its title and its full text, which begins "Before deciding any claim, check the customer's claim history"
+- [x] `curl -s 'localhost:8000/api/search?query=wild%20animal'` returns `claims_manual` section 7 with the line about wild animals. `query=receipts%20meals` includes `claims_manual` section 10
+- [x] An unknown document, an unknown section number and an empty query return 404, 404 and 422
+- [x] pytest: the sections of each document, joined back together, contain every line of the file under its headings
+- [x] `curl -s localhost:8000/api/instructions` returns `queue` and `claim`. Neither contains `## 10. How we work out your payment`, so the wording is no longer pasted in
+- [x] `grep -rn evals backend agent dashboard/src` finds nothing
+- [x] `docs/SPEC.md` describes the claims manual as part of the product, and "Not for now" no longer lists it
+- [x] `npm run check` passes (the instructions page moved to its two-part design here, ahead of phase 5, since it had to read the new shape)
 
 ## Phase 3: The claim agent
 
