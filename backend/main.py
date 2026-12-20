@@ -16,19 +16,26 @@ from backend.models import (
     ClaimSummary,
     Decision,
     DecisionRequest,
+    FinishRequest,
     Handler,
     Instructions,
     Payment,
     PaymentRequest,
     Policy,
     PreviousClaim,
+    ReleaseRequest,
+    Run,
+    RunRequest,
     SignOffRequest,
     StartRequest,
     Step,
     StepRequest,
+    Todo,
+    TodosRequest,
 )
 
 INSTRUCTIONS = Path(__file__).parent / "instructions.md"
+MAX_ATTEMPTS = 2
 
 
 @asynccontextmanager
@@ -82,6 +89,7 @@ def to_summary(row: sqlite3.Row) -> ClaimSummary:
         **json.loads(row["record"])
         | {
             "status": row["status"],
+            "attempts": row["attempts"],
             "customer_name": row["customer_name"],
             "decision": row["decision"],
             "payout": row["payout"],
@@ -101,6 +109,7 @@ def to_claim(row: sqlite3.Row) -> Claim:
         **json.loads(row["record"])
         | {
             "status": row["status"],
+            "attempts": row["attempts"],
             "customer_name": row["customer_name"],
             "thread_id": row["thread_id"],
             "decision": decision,
@@ -119,6 +128,47 @@ def pay(
         (claim_id, payment.amount, payment.paid_at, payment.signed_off_by),
     )
     return payment
+
+
+def add_step(db: sqlite3.Connection, claim_id: str, kind: str, content: str) -> Step:
+    """Record one step on a started claim."""
+    row = db.execute(
+        "INSERT INTO steps (claim_id, thread_id, kind, content, created_at)"
+        " SELECT claim_id, thread_id, ?, ?, ? FROM claims WHERE claim_id = ?"
+        " RETURNING *",
+        (kind, content, now(), claim_id),
+    ).fetchone()
+    return Step(**dict(row))
+
+
+def release(db: sqlite3.Connection, claim_id: str, reason: str) -> None:
+    """Put a failed claim back in the queue, or leave it for a handler."""
+    attempts = find_claim(db, claim_id)["attempts"] + 1
+    left = attempts >= MAX_ATTEMPTS
+    db.execute(
+        "UPDATE claims SET status = ?, attempts = ? WHERE claim_id = ?",
+        ("left_for_handler" if left else "waiting", attempts, claim_id),
+    )
+    outcome = "Left for a handler" if left else "Back in the queue"
+    add_step(db, claim_id, "error", f"Failed: {reason}. {outcome}.")
+
+
+def find_run(db: sqlite3.Connection, run_id: int) -> sqlite3.Row:
+    """Return one run's row, or raise a 404."""
+    row = db.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, f"Run {run_id} not found")
+    return row
+
+
+def to_run(db: sqlite3.Connection, row: sqlite3.Row) -> Run:
+    """Build a run with its to-do list from its row."""
+    todos = db.execute(
+        "SELECT claim_id, content, status FROM todos WHERE run_id = ?"
+        " ORDER BY position",
+        (row["run_id"],),
+    ).fetchall()
+    return Run(**dict(row), todos=[Todo(**dict(todo)) for todo in todos])
 
 
 @app.get("/api/health", operation_id="health")
@@ -193,15 +243,9 @@ def start_claim(claim_id: str, request: StartRequest, db: Database) -> Claim:
 @app.post("/api/claims/{claim_id}/steps", operation_id="record_step")
 def record_step(claim_id: str, request: StepRequest, db: Database) -> Step:
     """Record one step of the agent's work on a claim."""
-    thread_id = find_claim(db, claim_id)["thread_id"]
-    if thread_id is None:
+    if find_claim(db, claim_id)["thread_id"] is None:
         raise HTTPException(409, f"Claim {claim_id} has not been started")
-    row = db.execute(
-        "INSERT INTO steps (claim_id, thread_id, kind, content, created_at)"
-        " VALUES (?, ?, ?, ?, ?) RETURNING *",
-        (claim_id, thread_id, request.kind, request.content, now()),
-    ).fetchone()
-    return Step(**dict(row))
+    return add_step(db, claim_id, request.kind, request.content)
 
 
 @app.get("/api/claims/{claim_id}/steps", operation_id="list_steps")
@@ -272,3 +316,73 @@ def sign_off_claim(claim_id: str, request: SignOffRequest, db: Database) -> Clai
     pay(db, claim_id, claim["payout"], handler.name)
     db.execute("UPDATE claims SET status = 'decided' WHERE claim_id = ?", (claim_id,))
     return to_claim(find_claim(db, claim_id))
+
+
+@app.post("/api/claims/{claim_id}/release", operation_id="release_claim")
+def release_claim(claim_id: str, request: ReleaseRequest, db: Database) -> Claim:
+    """Put a claim that failed before its decision back in the queue."""
+    claim = find_claim(db, claim_id)
+    if claim["status"] != "in_progress" or claim["decision"] is not None:
+        raise HTTPException(
+            409, f"Claim {claim_id} is not in progress without a decision"
+        )
+    release(db, claim_id, request.reason)
+    return to_claim(find_claim(db, claim_id))
+
+
+@app.post("/api/runs", operation_id="start_run")
+def start_run(request: RunRequest, db: Database) -> Run:
+    """Start a run, first tidying up after any run that never finished."""
+    db.execute(
+        "UPDATE runs SET finished_at = ?, summary = 'Stopped before it finished'"
+        " WHERE finished_at IS NULL",
+        (now(),),
+    )
+    stuck = db.execute(
+        "SELECT claim_id FROM claim_view"
+        " WHERE status = 'in_progress' AND decision IS NULL"
+    ).fetchall()
+    for row in stuck:
+        release(db, row["claim_id"], "The last run stopped while working this claim")
+    row = db.execute(
+        "INSERT INTO runs (cap, started_at) VALUES (?, ?) RETURNING *",
+        (request.cap, now()),
+    ).fetchone()
+    return to_run(db, row)
+
+
+@app.get("/api/runs/current", operation_id="get_current_run")
+def get_current_run(db: Database) -> Run:
+    """Get the latest run with its to-do list."""
+    row = db.execute("SELECT * FROM runs ORDER BY run_id DESC LIMIT 1").fetchone()
+    if row is None:
+        raise HTTPException(404, "No run has started yet")
+    return to_run(db, row)
+
+
+@app.put("/api/runs/{run_id}/todos", operation_id="write_todos")
+def write_todos(run_id: int, request: TodosRequest, db: Database) -> Run:
+    """Replace a run's to-do list with the agent's latest plan."""
+    if find_run(db, run_id)["finished_at"] is not None:
+        raise HTTPException(409, f"Run {run_id} has finished")
+    db.execute("DELETE FROM todos WHERE run_id = ?", (run_id,))
+    db.executemany(
+        "INSERT INTO todos VALUES (?, ?, ?, ?, ?)",
+        [
+            (run_id, position, todo.claim_id, todo.content, todo.status)
+            for position, todo in enumerate(request.todos)
+        ],
+    )
+    return to_run(db, find_run(db, run_id))
+
+
+@app.post("/api/runs/{run_id}/finish", operation_id="finish_run")
+def finish_run(run_id: int, request: FinishRequest, db: Database) -> Run:
+    """End a run with its summary for the handlers."""
+    if find_run(db, run_id)["finished_at"] is not None:
+        raise HTTPException(409, f"Run {run_id} has finished")
+    db.execute(
+        "UPDATE runs SET finished_at = ?, summary = ? WHERE run_id = ?",
+        (now(), request.summary, run_id),
+    )
+    return to_run(db, find_run(db, run_id))

@@ -2,6 +2,10 @@
 
 The claims pilot in `docs/PLAN.md` is built: all six phases are done.
 
+The harness in `docs/PLAN_HARNESS.md` is being built. Done so far:
+
+- Phase 1: the backend keeps runs (`start_run`, `get_current_run`, `finish_run`) and each run's to-do list (`write_todos`). `release_claim` puts a claim that failed before its decision back in the queue, and leaves it for a handler (state `left_for_handler`) after its second failure. Starting a run finishes any run that never ended and releases claims it left in progress.
+
 ## Running it
 
 - `npm run dev` starts the backend on port 8000 and the dashboard on http://localhost:5173.
