@@ -216,13 +216,13 @@ Add the "Current run" panel with the to-do list, the Left for a handler tile and
 
 Run the whole harness on the real model, and bring the documents up to date.
 
-- [ ] Live, in the browser: reseed, open `/` and run `uv run -m agent --cap 5`. Snapshots taken during the run show the to-do list appearing, items moving to In progress and Done, and the claims changing state. The page ends with the summary and 20 claims Waiting
-- [ ] Live, in the browser: a claim the run worked shows its steps, with "What the agent read" listing sections of the wording and the manual
-- [ ] Live: every decision has a section and a reason of two or three sentences. No claim is `in_progress`. Every approval over $1,000 is waiting for sign-off with no payment
-- [ ] `docs/SPEC.md` describes the manual, the run, the to-do list and claims left for a handler
-- [ ] `docs/TECH_STACK.md` describes the two agents, the middleware and the default model
-- [ ] `docs/STATUS.md` describes what's built, the three commands, and the result of the live run of five
-- [ ] `npm run check` passes
+- [x] Live, in the browser: reseed, open `/` and run `uv run -m agent --cap 5`. Snapshots taken during the run show the to-do list appearing, items moving to In progress and Done, and the claims changing state. The page ends with the summary and 20 claims Waiting
+- [x] Live, in the browser: a claim the run worked shows its steps, with "What the agent read" listing sections of the wording and the manual
+- [x] Live: every decision has a section and a reason of two or three sentences. No claim is `in_progress`. Every approval over $1,000 is waiting for sign-off with no payment
+- [x] `docs/SPEC.md` describes the manual, the run, the to-do list and claims left for a handler
+- [x] `docs/TECH_STACK.md` describes the two agents, the middleware and the default model
+- [x] `docs/STATUS.md` describes what's built, the three commands, and the result of the live run of five
+- [x] `npm run check` passes
 
 ## Not in this plan
 

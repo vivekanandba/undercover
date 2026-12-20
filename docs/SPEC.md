@@ -18,10 +18,17 @@ We want an AI agent, the UnderCover Agent, to work the queue the way a handler d
 
 Our goal is to handle claims straight through, as accurately as our handlers do.
 
+## Working the queue
+
+One run of the agent works the whole queue on its own, choosing the order, and finishes with a short summary for the handlers. A run can be capped at a number of claims, leaving the rest waiting, and the agent can also be run on one named claim. It plans each run as a to-do list, with each item to do, in progress, done or left for a handler, and hands each claim to a fresh helper that works that one claim and reports back in a line.
+
+A claim that fails before it is decided goes back in the queue to be tried again, and a claim that fails twice is left for a handler. One bad claim never stops the run or leaves a claim stuck in progress, and no claim is decided or paid twice.
+
 ## What the team needs to see
 
-- The queue, with where each claim stands: waiting, in progress, waiting for sign-off or decided.
-- Each claim in full, with the agent's decision and its reasons.
+- The queue, with where each claim stands: waiting, in progress, waiting for sign-off, decided or left for a handler.
+- The current run's to-do list, so the team can see what the agent means to do and how far it has got, and its summary when it finishes.
+- Each claim in full, with the agent's decision and its reasons, and the sections of the wording and the manual it read.
 - What the agent is doing on a claim while it works, step by step.
 - The agent's instructions, read only.
 
